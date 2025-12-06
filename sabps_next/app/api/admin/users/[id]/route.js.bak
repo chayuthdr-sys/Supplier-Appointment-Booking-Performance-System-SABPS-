@@ -1,0 +1,12 @@
+export async function GET(request, context) {
+    return NextResponse.json({ message: 'GET works' });
+}
+
+export async function PUT(request, context) {
+    console.log('Minimal PUT hit');
+    return NextResponse.json({ message: 'ok' });
+}
+
+export async function DELETE(request, context) {
+    return NextResponse.json({ message: 'ok' });
+}

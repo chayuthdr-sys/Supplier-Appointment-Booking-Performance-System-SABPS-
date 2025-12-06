@@ -1,0 +1,21 @@
+# AI Behavior Rules & Safety Protocols
+
+## 1. Code Preservation (Critical)
+- **NEVER** delete `imports`, `state variables`, or `functions` unless they are explicitly the target of the refactor.
+- **ALWAYS** check the top of the file for imports before and after editing. If you add a component (e.g., `Link`), ensure it is imported.
+
+## 2. Editing Precision
+- When using `replace_file_content`, verify that `StartLine` and `EndLine` strictly cover only the lines to be changed.
+- Do not use "lazy" matching that might accidentally swallow adjacent lines (like closing braces `}` or other variable declarations).
+
+## 3. Post-Edit Verification (Double Check)
+- **Imports**: Did I use a new component? Is it imported?
+- **State**: Did I use a variable (e.g., `loading`, `editingId`)? Is it declared in `useState`?
+- **Syntax**: Did I accidentally remove a closing bracket `}` or parenthesis `)`?
+
+## 4. Complexity Management
+- If a task involves modifying multiple parts of a file or logic flow, **STOP** and create/update an `implementation_plan.md` first.
+- Ask for confirmation if the "StartLine/EndLine" context is ambiguous.
+
+## 5. TypeScript Preference
+- Prefer using `.tsx` and `.ts` for new files to leverage the compiler's ability to catch `ReferenceError` (missing variables/imports) at build time.

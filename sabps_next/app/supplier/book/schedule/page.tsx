@@ -1,0 +1,786 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import { useAuth } from '@/context/AuthContext';
+import { useRouter } from 'next/navigation';
+import { ChevronLeft, ChevronRight, Truck, Calendar, Clock, Package, AlertTriangle, X, Edit, Trash2 } from 'lucide-react';
+import { formatDate, formatTime } from '@/lib/format';
+
+// --- Interfaces ---
+interface Dock {
+    id: number;
+    dock_name: string;
+    max_capacity: number;
+}
+
+interface Booking {
+    id: string;
+    booking_ref: string;
+    dock_id: number;
+    expected_arrival_time: string; // "HH:MM:SS"
+    expected_unload_duration: any; // Postgres interval
+    supplier_id: string;
+    truck_type: string;
+    is_urgent: boolean;
+    truck_license_plate: string;
+    status: string;
+    scheduled_date: string;
+}
+
+interface Item {
+    id: number;
+    po_number: string;
+    product_name: string;
+    quantity: number;
+}
+
+interface TruckStandard {
+    truck_type: string;
+    min_duration_minutes: number;
+    max_duration_minutes: number;
+}
+
+// --- Constants ---
+const START_HOUR = 8; // 08:00
+const END_HOUR = 18;  // 18:00 (To ensure 17:00 slot is fully visible and maybe 17:30)
+const SLOT_DURATION = 30; // minutes
+const TOTAL_SLOTS = (END_HOUR - START_HOUR) * (60 / SLOT_DURATION);
+
+// Helper to generate time labels
+const generateTimeLabels = () => {
+    const labels = [];
+    for (let i = 0; i <= TOTAL_SLOTS; i++) {
+        const totalMinutes = START_HOUR * 60 + i * SLOT_DURATION;
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        labels.push(`${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`);
+    }
+    return labels;
+};
+
+const TIME_LABELS = generateTimeLabels();
+
+export default function GanttBookingPage() {
+    const { user, loading: authLoading } = useAuth();
+    const router = useRouter();
+
+    // Refs for Scroll Sync
+    const headerRef = useRef<HTMLDivElement>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
+
+    // State
+    const [currentDate, setCurrentDate] = useState(new Date().toISOString().split('T')[0]);
+    const [docks, setDocks] = useState<Dock[]>([]);
+    const [bookings, setBookings] = useState<Booking[]>([]);
+    const [draftItems, setDraftItems] = useState<Item[]>([]);
+    const [truckStandards, setTruckStandards] = useState<TruckStandard[]>([]);
+    const [bookingItems, setBookingItems] = useState<Item[]>([]); // New state for booking items
+
+    // Modal State
+    const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+    const [isManageModalOpen, setIsManageModalOpen] = useState(false);
+    const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+    const [selectedSlot, setSelectedSlot] = useState<{ dockId: number, time: string } | null>(null);
+    const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+    const [isUrgentMode, setIsUrgentMode] = useState(false);
+    const [isEditing, setIsEditing] = useState(false);
+
+    const [bookingForm, setBookingForm] = useState({
+        item_ids: [] as number[],
+        truck_license_plate: '',
+        truck_type: '4W',
+        is_urgent: false,
+        duration_minutes: 30
+    });
+    const [submitting, setSubmitting] = useState(false);
+
+    // --- Effects ---
+    useEffect(() => {
+        if (!authLoading && !user) {
+            router.push('/login');
+            return;
+        }
+        if (user?.supplier_id || user?.role === 'admin') {
+            fetchDocks();
+            fetchDraftItems();
+            fetchTruckStandards();
+        }
+    }, [user, authLoading]);
+
+    useEffect(() => {
+        if (user?.supplier_id || user?.role === 'admin') {
+            fetchBookings();
+        }
+    }, [currentDate, user]);
+
+    // Scroll Sync Handler
+    const handleScroll = () => {
+        if (headerRef.current && bodyRef.current) {
+            headerRef.current.scrollLeft = bodyRef.current.scrollLeft;
+        }
+    };
+
+    // --- Data Fetching ---
+    const fetchDocks = async () => {
+        try {
+            const res = await fetch('/api/docks');
+            const data = await res.json();
+            if (Array.isArray(data)) setDocks(data);
+            else console.error('Docks not array:', data);
+        } catch (error) { console.error('Failed to fetch docks', error); }
+    };
+
+    // ... (inside handleBookingClick)
+
+
+    // ... (inside modal render)
+
+
+    const fetchBookings = async () => {
+        try {
+            const res = await fetch(`/api/bookings?date=${currentDate}`);
+            setBookings(await res.json());
+        } catch (error) { console.error('Failed to fetch bookings', error); }
+    };
+
+    const fetchDraftItems = async () => {
+        if (!user?.supplier_id) return;
+        try {
+            const res = await fetch(`/api/items?supplier_id=${user.supplier_id}&status=DRAFT`);
+            setDraftItems(await res.json());
+        } catch (error) { console.error('Failed to fetch draft items', error); }
+    };
+
+    const fetchTruckStandards = async () => {
+        try {
+            const res = await fetch('/api/truck-standards');
+            setTruckStandards(await res.json());
+        } catch (error) { console.error('Failed to fetch truck standards', error); }
+    };
+
+    const fetchBookingItems = async (bookingId: string) => {
+        try {
+            const res = await fetch(`/api/items?booking_id=${bookingId}`);
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                setBookingItems(data);
+            } else {
+                console.error('Failed to load items:', data);
+                setBookingItems([]);
+            }
+        } catch (error) {
+            console.error('Failed to fetch booking items', error);
+            setBookingItems([]);
+        }
+    };
+
+    // --- Helpers ---
+    const handleDateChange = (days: number) => {
+        const date = new Date(currentDate);
+        date.setDate(date.getDate() + days);
+        setCurrentDate(date.toISOString().split('T')[0]);
+    };
+
+    const getSlotIndex = (timeStr: string) => {
+        const [h, m] = timeStr.split(':').map(Number);
+        const totalMinutes = h * 60 + m;
+        const startMinutes = START_HOUR * 60;
+        return Math.floor((totalMinutes - startMinutes) / SLOT_DURATION);
+    };
+
+    const getDurationSlots = (durationInterval: any) => {
+        if (typeof durationInterval === 'string') {
+            const match = durationInterval.match(/(\d+)\s*minutes?/);
+            if (match && match[1]) {
+                return parseInt(match[1]) / SLOT_DURATION;
+            }
+        }
+        if (typeof durationInterval === 'object' && durationInterval.minutes) return durationInterval.minutes / SLOT_DURATION;
+        if (typeof durationInterval === 'object' && durationInterval.hours) return (durationInterval.hours * 60) / SLOT_DURATION;
+        return 2;
+    };
+
+    const isSlotOccupied = (dockId: number, slotIndex: number, ignoreBookingId?: string) => {
+        return bookings.some(b => {
+            if (b.id === ignoreBookingId) return false;
+            if (b.dock_id !== dockId) return false;
+            const startSlot = getSlotIndex(b.expected_arrival_time);
+            const duration = getDurationSlots(b.expected_unload_duration);
+            return slotIndex >= startSlot && slotIndex < startSlot + duration;
+        });
+    };
+
+    const checkOverlap = (dockId: number, startTime: string, durationMinutes: number, ignoreBookingId?: string) => {
+        const startSlot = getSlotIndex(startTime);
+        const slotsNeeded = durationMinutes / SLOT_DURATION;
+
+        for (let i = 0; i < slotsNeeded; i++) {
+            if (isSlotOccupied(dockId, startSlot + i, ignoreBookingId)) return true;
+        }
+        return false;
+    };
+
+    const isPastCutOff = (dateStr: string) => {
+        const scheduledDate = new Date(dateStr);
+        const cutOffDate = new Date(scheduledDate);
+        cutOffDate.setDate(cutOffDate.getDate() - 1);
+        cutOffDate.setHours(16, 0, 0, 0); // 4 PM the day before
+        return new Date() > cutOffDate;
+    };
+
+    // --- Handlers ---
+    const handleCellClick = (dockId: number, timeLabel: string) => {
+        const slotIndex = getSlotIndex(timeLabel);
+        if (isSlotOccupied(dockId, slotIndex)) return;
+
+        // 4 PM Rule Check (Frontend)
+        if (!isUrgentMode && user?.role !== 'admin') {
+            const today = new Date().toISOString().split('T')[0];
+            if (currentDate <= today) {
+                alert('Booking must be made at least 1 day in advance. Same-day booking is not allowed.');
+                return;
+            }
+
+            if (isPastCutOff(currentDate)) {
+                alert('Cannot book after 16:00 of the previous day. Use "Urgent Booking" if needed.');
+                return;
+            }
+        }
+
+        setSelectedSlot({ dockId, time: timeLabel });
+        setIsEditing(false);
+
+        const defaultTruck = '4W';
+        const standard = truckStandards.find(s => s.truck_type === defaultTruck);
+        const minDuration = standard ? standard.min_duration_minutes : 30;
+
+        setBookingForm({
+            item_ids: [],
+            truck_license_plate: '',
+            truck_type: defaultTruck,
+            is_urgent: isUrgentMode,
+            duration_minutes: minDuration
+        });
+        setIsBookingModalOpen(true);
+    };
+
+    const handleBookingClick = (booking: Booking) => {
+        console.log('Clicked booking:', booking);
+        if (user?.role === 'admin' || booking.supplier_id === user?.supplier_id) {
+            setSelectedBooking(booking);
+            setBookingItems([]);
+            fetchBookingItems(booking.id);
+            setIsManageModalOpen(true);
+        }
+    };
+
+    const handleEditBooking = () => {
+        if (!selectedBooking) return;
+
+        let duration = 30;
+        if (typeof selectedBooking.expected_unload_duration === 'string') {
+            const match = selectedBooking.expected_unload_duration.match(/(\d+)/);
+            if (match) duration = parseInt(match[1]);
+        } else if (typeof selectedBooking.expected_unload_duration === 'object') {
+            duration = (selectedBooking.expected_unload_duration.minutes || 0) + (selectedBooking.expected_unload_duration.hours || 0) * 60;
+        }
+
+        setBookingForm({
+            item_ids: [], // We don't support editing items in this modal yet, just truck/time
+            truck_license_plate: selectedBooking.truck_license_plate,
+            truck_type: selectedBooking.truck_type,
+            is_urgent: selectedBooking.is_urgent,
+            duration_minutes: duration
+        });
+
+        setSelectedSlot({
+            dockId: selectedBooking.dock_id,
+            time: selectedBooking.expected_arrival_time
+        });
+
+        setIsEditing(true);
+        setIsManageModalOpen(false);
+        setIsBookingModalOpen(true);
+    };
+
+    const handleBookingSubmit = async () => {
+        if (!selectedSlot) return;
+
+        const ignoreId = isEditing && selectedBooking ? selectedBooking.id : undefined;
+        if (checkOverlap(selectedSlot.dockId, selectedSlot.time, bookingForm.duration_minutes, ignoreId)) {
+            alert('Slot is occupied or overlaps with another booking.');
+            return;
+        }
+
+        setSubmitting(true);
+        try {
+            if (isEditing && selectedBooking) {
+                // UPDATE
+                const payload = {
+                    truck_license_plate: bookingForm.truck_license_plate,
+                    truck_type: bookingForm.truck_type,
+                    is_urgent: bookingForm.is_urgent,
+                    // Note: Dock and Time are NOT editable in this simple modal for Supplier, 
+                    // they have to cancel and rebook to change time/dock usually, 
+                    // BUT the prompt says "Edit" button.
+                    // If we want to allow changing time, we need to update selectedSlot or allow picking new slot.
+                    // For now, let's assume Edit only updates Truck/Duration/Urgency unless we implement drag/drop or full edit.
+                    // However, the Admin Edit Modal allows changing everything.
+                    // Supplier Edit Modal currently re-opens the Booking Modal which shows the *current* slot.
+                    // If they want to change time, they might need to cancel/rebook or we add time picker.
+                    // Let's stick to updating details for now.
+                    user_role: user.role
+                };
+
+                const res = await fetch(`/api/bookings/${selectedBooking.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await res.json();
+                if (res.ok) {
+                    alert('Booking Updated Successfully!');
+                    setIsBookingModalOpen(false);
+                    fetchBookings();
+                } else {
+                    alert(`Error: ${result.message || result.error}`);
+                }
+
+            } else {
+                // CREATE
+                const payload = {
+                    supplier_id: user.supplier_id,
+                    scheduled_date: currentDate,
+                    expected_arrival_time: selectedSlot.time,
+                    item_ids: bookingForm.item_ids,
+                    truck_license_plate: bookingForm.truck_license_plate,
+                    truck_type: bookingForm.truck_type,
+                    is_urgent: bookingForm.is_urgent,
+                    dock_id: selectedSlot.dockId,
+                    expected_unload_duration: `${bookingForm.duration_minutes} minutes`,
+                    user_role: user.role
+                };
+
+                const res = await fetch('/api/bookings/create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await res.json();
+                if (res.ok) {
+                    alert(`Booking Successful! Ref: ${result.booking_ref}`);
+                    setIsBookingModalOpen(false);
+                    fetchBookings();
+                    fetchDraftItems(); // Refresh items
+                } else {
+                    alert(`Error: ${result.message || result.error}`);
+                }
+            }
+        } catch (error) {
+            console.error('Booking failed', error);
+            alert('Booking failed');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleCancelBooking = async () => {
+        if (!selectedBooking) return;
+        setIsDeleteConfirmOpen(true);
+    };
+
+    const confirmCancelBooking = async () => {
+        if (!selectedBooking) return;
+
+        setSubmitting(true);
+        try {
+            const res = await fetch(`/api/bookings/${selectedBooking.id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_role: user.role })
+            });
+            const result = await res.json();
+
+            if (res.ok) {
+                alert('Booking Cancelled Successfully');
+                setIsDeleteConfirmOpen(false);
+                setIsManageModalOpen(false);
+                fetchBookings();
+                fetchDraftItems();
+            } else {
+                alert(`Error: ${result.error}`);
+            }
+        } catch (error) {
+            console.error('Cancel failed', error);
+            alert('Cancel failed');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <div className="flex flex-col h-screen bg-slate-50">
+            {/* Header */}
+            <header className="bg-white border-b border-slate-200 px-6 py-4 flex justify-between items-center shadow-sm z-20">
+                <div className="flex items-center gap-4">
+                    <button onClick={() => router.push('/supplier/items')} className="text-slate-500 hover:text-blue-600 transition-colors">
+                        &larr; Items
+                    </button>
+                    <h1 className="text-2xl font-bold text-slate-800">📅 Booking Schedule</h1>
+                </div>
+
+                <div className="flex items-center gap-4 bg-slate-100 p-1 rounded-lg">
+                    <button onClick={() => handleDateChange(-1)} className="p-2 hover:bg-white rounded-md transition-all shadow-sm"><ChevronLeft size={20} /></button>
+                    <div className="px-4 font-semibold text-lg min-w-[150px] text-center">
+                        {formatDate(currentDate)}
+                    </div>
+                    <button onClick={() => handleDateChange(1)} className="p-2 hover:bg-white rounded-md transition-all shadow-sm"><ChevronRight size={20} /></button>
+                    <button onClick={() => setCurrentDate(new Date().toISOString().split('T')[0])} className="px-3 py-1 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-md">Today</button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={() => setIsUrgentMode(!isUrgentMode)}
+                        className={`px-3 py-1 text-sm font-bold rounded-md transition-colors flex items-center gap-1 ${isUrgentMode ? 'bg-red-600 text-white shadow-lg animate-pulse' : 'bg-red-50 text-red-600 hover:bg-red-100'}`}
+                    >
+                        {isUrgentMode ? '🔥 Urgent Mode ON' : '⚡ Request Urgent Booking'}
+                    </button>
+                </div>
+            </header>
+
+            {/* Main Content */}
+            <main className="flex-1 overflow-hidden flex flex-col p-6">
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex-1 flex flex-col overflow-hidden">
+
+                    {/* Timeline Header */}
+                    <div className="flex border-b border-slate-200 bg-slate-50">
+                        <div className="w-48 flex-shrink-0 p-4 font-bold text-slate-700 border-r border-slate-200 sticky left-0 bg-slate-50 z-10">
+                            Docks / Time
+                        </div>
+                        <div
+                            className="flex-1 overflow-x-auto hide-scrollbar [&::-webkit-scrollbar]:hidden [-ms-overflow-style:'none'] [scrollbar-width:'none']"
+                            ref={headerRef}
+                        >
+                            <div className="flex" style={{ width: `${TOTAL_SLOTS * 80}px` }}>
+                                {TIME_LABELS.slice(0, -1).map((time, i) => (
+                                    <div key={i} className="w-[80px] flex-shrink-0 py-3 flex items-center justify-center text-[10px] font-semibold text-slate-500 border-r border-slate-100">
+                                        {time}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Grid Body */}
+                    <div
+                        className="flex-1 overflow-y-auto overflow-x-auto relative"
+                        ref={bodyRef}
+                        onScroll={handleScroll}
+                    >
+                        {docks.map(dock => (
+                            <div key={dock.id} className="flex border-b border-slate-100 hover:bg-slate-50/50 transition-colors relative group">
+                                <div className="w-48 flex-shrink-0 p-4 font-medium text-slate-700 border-r border-slate-200 sticky left-0 bg-white group-hover:bg-slate-50/50 z-10 flex items-center justify-between">
+                                    <span>{dock.dock_name}</span>
+                                    <span className="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">{dock.max_capacity} slots</span>
+                                </div>
+
+                                <div className="flex relative" style={{ width: `${TOTAL_SLOTS * 80}px` }}>
+                                    {Array.from({ length: TOTAL_SLOTS }).map((_, i) => (
+                                        <div
+                                            key={i}
+                                            className={`w-[80px] flex-shrink-0 border-r border-slate-100 h-16 cursor-pointer transition-colors ${isUrgentMode ? 'hover:bg-red-50' : 'hover:bg-blue-50'}`}
+                                            onClick={() => handleCellClick(dock.id, TIME_LABELS[i])}
+                                        ></div>
+                                    ))}
+
+                                    {bookings.filter(b => b.dock_id === dock.id).map(booking => {
+                                        const startSlot = getSlotIndex(booking.expected_arrival_time);
+                                        const duration = getDurationSlots(booking.expected_unload_duration);
+
+                                        if (startSlot < 0) return null;
+
+                                        const isMyBooking = booking.supplier_id === user?.supplier_id;
+                                        const isAdmin = user?.role === 'admin';
+
+                                        return (
+                                            <div
+                                                key={booking.id}
+                                                onClick={(e) => { e.stopPropagation(); handleBookingClick(booking); }}
+                                                className={`absolute top-1 bottom-1 rounded-md shadow-sm border flex items-center justify-center gap-2 text-xs font-medium transition-all hover:scale-[1.02] hover:shadow-md z-0 cursor-pointer
+                                                    ${isMyBooking ? 'bg-blue-100 border-blue-300 text-blue-700' :
+                                                        isAdmin ? 'bg-purple-100 border-purple-300 text-purple-700' :
+                                                            'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-70'}`}
+                                                style={{
+                                                    left: `${startSlot * 80}px`,
+                                                    width: `${duration * 80 - 4}px`
+                                                }}
+                                                title={`Ref: ${booking.booking_ref}\nTime: ${booking.expected_arrival_time}\nTruck: ${booking.truck_type}`}
+                                            >
+                                                <Truck size={14} />
+                                                <span className="truncate">{booking.booking_ref}</span>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </main>
+
+            {/* Booking Modal (Create/Edit) */}
+            {isBookingModalOpen && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 m-4 animate-in zoom-in-95 duration-200">
+                        <div className="flex justify-between items-center mb-6">
+                            <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                                {isEditing ? '✏️ Edit Booking' : '📅 Create Booking'}
+                            </h2>
+                            <button onClick={() => setIsBookingModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
+                        </div>
+
+                        <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+                            {!isEditing && (
+                                <div className="bg-blue-50 p-4 rounded-xl border border-blue-100">
+                                    <h3 className="font-semibold text-blue-800 mb-2">Select Items to Ship</h3>
+                                    {draftItems.length === 0 ? (
+                                        <p className="text-sm text-blue-600">No draft items available.</p>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {draftItems.map(item => (
+                                                <label key={item.id} className="flex items-center gap-3 p-2 bg-white rounded-lg border border-blue-100 cursor-pointer hover:border-blue-300 transition-colors">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={bookingForm.item_ids.includes(item.id)}
+                                                        onChange={(e) => {
+                                                            const ids = e.target.checked
+                                                                ? [...bookingForm.item_ids, item.id]
+                                                                : bookingForm.item_ids.filter(id => id !== item.id);
+                                                            setBookingForm({ ...bookingForm, item_ids: ids });
+                                                        }}
+                                                        className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                                                    />
+                                                    <div className="flex-1 text-sm">
+                                                        <span className="font-medium text-slate-700">{item.po_number}</span>
+                                                        <span className="text-slate-500 mx-2">|</span>
+                                                        <span className="text-slate-600">{item.product_name}</span>
+                                                        <span className="float-right font-bold text-slate-700">x{item.quantity}</span>
+                                                    </div>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-700 mb-1">License Plate</label>
+                                    <input
+                                        type="text"
+                                        className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        value={bookingForm.truck_license_plate}
+                                        onChange={(e) => setBookingForm({ ...bookingForm, truck_license_plate: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-700 mb-1">Truck Type</label>
+                                    <select
+                                        className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        value={bookingForm.truck_type}
+                                        onChange={(e) => {
+                                            const newType = e.target.value;
+                                            const standard = truckStandards.find(s => s.truck_type === newType);
+                                            const newMin = standard ? standard.min_duration_minutes : 30;
+                                            setBookingForm({ ...bookingForm, truck_type: newType, duration_minutes: newMin });
+                                        }}
+                                    >
+                                        {truckStandards.map(t => <option key={t.truck_type} value={t.truck_type}>{t.truck_type}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 mb-1">Duration (minutes)</label>
+                                <select
+                                    className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                    value={bookingForm.duration_minutes}
+                                    onChange={(e) => setBookingForm({ ...bookingForm, duration_minutes: parseInt(e.target.value) })}
+                                >
+                                    {[30, 60, 90, 120, 150, 180].map(m => (
+                                        <option key={m} value={m}>{m} minutes</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="checkbox"
+                                    id="isUrgent"
+                                    checked={bookingForm.is_urgent}
+                                    onChange={(e) => setBookingForm({ ...bookingForm, is_urgent: e.target.checked })}
+                                    className="w-4 h-4 text-red-600 rounded border-slate-300 focus:ring-red-500"
+                                    disabled={!isUrgentMode}
+                                />
+                                <label htmlFor="isUrgent" className="text-sm font-semibold text-slate-700">Mark as Urgent</label>
+                            </div>
+                        </div>
+
+                        <div className="mt-8 flex gap-3">
+                            <button onClick={() => setIsBookingModalOpen(false)} className="flex-1 py-3 text-slate-600 font-semibold hover:bg-slate-100 rounded-xl transition-colors">Cancel</button>
+                            <button
+                                onClick={handleBookingSubmit}
+                                disabled={submitting}
+                                className="flex-1 py-3 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 shadow-lg shadow-blue-200 transition-all"
+                            >
+                                {submitting ? 'Processing...' : (isEditing ? 'Update Booking' : 'Confirm Booking')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Manage Modal */}
+            {isManageModalOpen && selectedBooking && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 m-4 animate-in zoom-in-95 duration-200">
+                        <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
+                            <h2 className="text-xl font-bold text-slate-800">Booking Details</h2>
+                            <button onClick={() => setIsManageModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-6 mb-8">
+                            <div className="space-y-3">
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Ref:</span>
+                                    <span className="font-semibold">{selectedBooking.booking_ref}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Date:</span>
+                                    <span className="font-semibold">{formatDate(selectedBooking.scheduled_date)}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Time:</span>
+                                    <span className="font-semibold">{formatTime(selectedBooking.expected_arrival_time)}</span>
+                                </div>
+                            </div>
+                            <div className="space-y-3">
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Dock:</span>
+                                    <span className="font-semibold">{docks.find(d => d.id === selectedBooking.dock_id)?.dock_name}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Truck:</span>
+                                    <span className="font-semibold">{selectedBooking.truck_license_plate} ({selectedBooking.truck_type})</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Duration:</span>
+                                    <span className="font-semibold">
+                                        {(() => {
+                                            const d = selectedBooking.expected_unload_duration;
+                                            if (typeof d === 'string') return d;
+                                            if (typeof d === 'object') {
+                                                const parts = [];
+                                                if (d.hours) parts.push(`${d.hours} hr`);
+                                                if (d.minutes) parts.push(`${d.minutes} mins`);
+                                                return parts.join(' ') || '0 mins';
+                                            }
+                                            return 'N/A';
+                                        })()}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Booking Items Table */}
+                        <div className="mb-8">
+                            <h3 className="font-semibold text-slate-700 mb-3">Attached Items</h3>
+                            <div className="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden max-h-48 overflow-y-auto">
+                                <table className="w-full text-sm text-left">
+                                    <thead className="bg-slate-100 text-slate-500 font-semibold">
+                                        <tr>
+                                            <th className="p-3">PO Number</th>
+                                            <th className="p-3">Product</th>
+                                            <th className="p-3">Qty</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-200">
+                                        {bookingItems.length === 0 ? (
+                                            <tr><td colSpan={3} className="p-4 text-center text-slate-400">Loading items...</td></tr>
+                                        ) : (
+                                            bookingItems.map(item => (
+                                                <tr key={item.id}>
+                                                    <td className="p-3">{item.po_number}</td>
+                                                    <td className="p-3">{item.product_name}</td>
+                                                    <td className="p-3">{item.quantity}</td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* Validation: 4 PM Rule OR Same Day Rule */}
+                        {(isPastCutOff(selectedBooking.scheduled_date) || (selectedBooking.scheduled_date <= new Date().toISOString().split('T')[0])) && user?.role !== 'admin' ? (
+                            <div className="bg-amber-50 text-amber-700 p-4 rounded-xl text-sm mb-4 flex gap-2 items-start">
+                                <AlertTriangle size={18} className="mt-0.5 flex-shrink-0" />
+                                <div>
+                                    <strong>Cannot Edit or Cancel</strong>
+                                    <p className="mt-1">Changes must be made at least 1 day in advance and before 16:00.</p>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={handleCancelBooking}
+                                    disabled={submitting}
+                                    className="flex-1 py-3 bg-red-50 text-red-600 font-semibold rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2"
+                                >
+                                    <Trash2 size={18} /> Cancel Booking
+                                </button>
+                                <button
+                                    onClick={handleEditBooking}
+                                    disabled={submitting}
+                                    className="flex-1 py-3 bg-blue-50 text-blue-600 font-semibold rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center gap-2"
+                                >
+                                    <Edit size={18} /> Edit
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+            {/* Delete Confirmation Modal */}
+            {isDeleteConfirmOpen && selectedBooking && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[60] animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 m-4 animate-in zoom-in-95 duration-200">
+                        <h2 className="text-xl font-bold text-red-600 mb-4">⚠️ Confirm Cancellation</h2>
+                        <p className="text-slate-700 mb-6">
+                            Are you sure you want to cancel booking <strong>{selectedBooking.booking_ref}</strong>?
+                            <br /><br />
+                            This action cannot be undone.
+                        </p>
+                        <div className="flex gap-3">
+                            <button
+                                onClick={() => setIsDeleteConfirmOpen(false)}
+                                className="flex-1 py-2 text-slate-600 font-semibold hover:bg-slate-100 rounded-lg transition-colors"
+                            >
+                                Keep Booking
+                            </button>
+                            <button
+                                onClick={confirmCancelBooking}
+                                disabled={submitting}
+                                className="flex-1 py-2 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 shadow-lg transition-all"
+                            >
+                                {submitting ? 'Cancelling...' : 'Yes, Cancel'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

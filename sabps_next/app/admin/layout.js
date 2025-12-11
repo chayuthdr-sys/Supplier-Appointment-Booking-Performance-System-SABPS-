@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { ScanLine, CalendarClock, FolderKanban, Building2, Package, Users, LogOut } from 'lucide-react';
 
 export default function AdminLayout({ children }) {
     const { user, logout, loading } = useAuth();
@@ -20,31 +21,60 @@ export default function AdminLayout({ children }) {
     return (
         <div className="min-h-screen flex bg-gray-100">
             {/* Sidebar */}
-            <aside className="w-64 bg-gray-900 text-white flex-shrink-0">
-                <div className="p-6 border-b border-gray-800">
-                    <h1 className="text-xl font-bold">SABPS Admin</h1>
-                    <p className="text-sm text-gray-400 mt-1">Welcome, {user.username}</p>
+            <aside className="w-64 bg-fuji-blue text-white flex-shrink-0 shadow-xl z-20 flex flex-col">
+                <div className="p-6 border-b border-white/10 bg-white/5">
+                    <h1 className="text-xl font-bold tracking-tight">SABPS Admin</h1>
+                    <p className="text-xs text-white/60 mt-1 font-light tracking-wide">Fuji Seal Packaging</p>
+                    <p className="text-xs text-white/40 mt-4 uppercase tracking-wider font-semibold opacity-70">User: {user.username}</p>
                 </div>
-                <nav className="p-4 space-y-2">
-                    <Link href="/admin/suppliers" className="block py-2 px-4 rounded hover:bg-gray-800 transition-colors">
-                        🏢 Suppliers
+                <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+                    {/* 1. SCAN (Most Frequent) */}
+                    <Link href="/admin/scan" className="flex items-center gap-3 py-3 px-4 rounded-lg bg-fuji-red/90 hover:bg-fuji-red text-white shadow-md transition-all font-medium mb-4 group">
+                        <ScanLine size={20} className="group-hover:scale-110 transition-transform" />
+                        <span>SCAN QR</span>
                     </Link>
-                    <Link href="/admin/items" className="block py-2 px-4 rounded hover:bg-gray-800 transition-colors">
-                        📦 Items
+
+                    {/* 2. Schedule */}
+                    <Link href="/admin/schedule" className="flex items-center gap-3 py-2.5 px-4 rounded text-white/80 hover:bg-white/10 hover:text-white transition-colors">
+                        <CalendarClock size={20} />
+                        <span>Schedule</span>
                     </Link>
-                    <Link href="/admin/schedule" className="block py-2 px-4 rounded hover:bg-gray-800 transition-colors">
-                        📅 Schedule
+
+                    {/* 3. Bookings */}
+                    <Link href="/admin/bookings" className="flex items-center gap-3 py-2.5 px-4 rounded text-white/80 hover:bg-white/10 hover:text-white transition-colors">
+                        <FolderKanban size={20} />
+                        <span>Bookings</span>
                     </Link>
-                    <Link href="/admin/users" className="block py-2 px-4 rounded hover:bg-gray-800 transition-colors">
-                        👥 Users
+
+                    {/* 5. Items */}
+                    <Link href="/admin/items" className="flex items-center gap-3 py-2.5 px-4 rounded text-white/80 hover:bg-white/10 hover:text-white transition-colors">
+                        <Package size={20} />
+                        <span>Items</span>
                     </Link>
+
+                    <div className="h-px bg-white/10 my-2 mx-4"></div>
+
+                    {/* 4. Suppliers */}
+                    <Link href="/admin/suppliers" className="flex items-center gap-3 py-2.5 px-4 rounded text-white/80 hover:bg-white/10 hover:text-white transition-colors">
+                        <Building2 size={20} />
+                        <span>Suppliers</span>
+                    </Link>
+
+                    {/* 6. Users */}
+                    <Link href="/admin/users" className="flex items-center gap-3 py-2.5 px-4 rounded text-white/80 hover:bg-white/10 hover:text-white transition-colors">
+                        <Users size={20} />
+                        <span>Users</span>
+                    </Link>
+                </nav>
+
+                <div className="p-4 border-t border-white/10">
                     <button
                         onClick={logout}
-                        className="w-full text-left py-2 px-4 rounded hover:bg-red-900 text-red-400 mt-8 transition-colors"
+                        className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded hover:bg-red-900/30 text-red-200 mt-2 transition-colors text-sm font-semibold"
                     >
-                        Logout
+                        <LogOut size={16} /> Logout
                     </button>
-                </nav>
+                </div>
             </aside>
 
             {/* Main Content */}

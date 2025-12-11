@@ -22,7 +22,9 @@ export async function POST(request) {
         } = body;
 
         // Basic Validation
-        if (!supplier_id || !scheduled_date || !expected_arrival_time || !item_ids || item_ids.length === 0 || !dock_id) {
+        // Admins can create empty bookings (no items)
+        const isItemRequired = user_role !== 'admin';
+        if (!supplier_id || !scheduled_date || !expected_arrival_time || !dock_id || (isItemRequired && (!item_ids || item_ids.length === 0))) {
             console.error('[Create Booking] Missing fields');
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }

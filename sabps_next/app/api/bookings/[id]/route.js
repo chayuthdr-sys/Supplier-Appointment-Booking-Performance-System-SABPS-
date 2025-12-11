@@ -106,6 +106,12 @@ export async function PUT(request, { params }) {
 
         const booking = bookingRes.rows[0];
 
+        // Check Locked Status
+        if (booking.is_locked) {
+            await client.query('ROLLBACK');
+            return NextResponse.json({ error: 'Available print document: Editing is disabled.' }, { status: 403 });
+        }
+
         // Check 4 PM Rule (Bypass if Admin)
         if (user_role !== 'admin') {
             const todayStr = getThaiDateStr();
@@ -232,6 +238,12 @@ export async function DELETE(request, { params }) {
         }
         const booking = bookingRes.rows[0];
         console.log(`[DELETE DEBUG] Found Booking: ${booking.booking_ref}`);
+
+        // Check Locked Status
+        if (booking.is_locked) {
+            await client.query('ROLLBACK');
+            return NextResponse.json({ error: 'Available print document: Deletion is disabled.' }, { status: 403 });
+        }
 
         // Check 4 PM Rule (Bypass if Admin)
         if (user_role !== 'admin') {

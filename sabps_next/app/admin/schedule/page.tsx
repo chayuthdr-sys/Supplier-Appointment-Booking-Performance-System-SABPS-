@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, ChevronRight, Truck, Calendar, Clock, Package, AlertTriangle, X, Edit, Trash2, Save } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Truck, Calendar, Clock, Package, AlertTriangle, X, Edit, Trash2, Save, Camera, Zap, Flame, CalendarClock } from 'lucide-react';
 import { formatDate, formatTime } from '@/lib/format';
 
 // --- Interfaces ---
@@ -32,6 +32,8 @@ interface Item {
     po_number: string;
     product_name: string;
     quantity: number;
+    supplier_id: string;
+    supplier_name?: string;
 }
 
 interface TruckStandard {
@@ -72,6 +74,7 @@ export default function AdminSchedulePage() {
     const [currentDate, setCurrentDate] = useState(new Date().toISOString().split('T')[0]);
     const [docks, setDocks] = useState<Dock[]>([]);
     const [bookings, setBookings] = useState<Booking[]>([]);
+    const [draftItems, setDraftItems] = useState<Item[]>([]);
     const [truckStandards, setTruckStandards] = useState<TruckStandard[]>([]);
 
     // Modal State
@@ -103,6 +106,7 @@ export default function AdminSchedulePage() {
         if (user?.role === 'admin') {
             fetchDocks();
             fetchTruckStandards();
+            fetchDraftItems();
         }
     }, [user, authLoading]);
 
@@ -139,6 +143,14 @@ export default function AdminSchedulePage() {
             const res = await fetch('/api/truck-standards');
             setTruckStandards(await res.json());
         } catch (error) { console.error('Failed to fetch truck standards', error); }
+    };
+
+    const fetchDraftItems = async () => {
+        try {
+            // Admin fetches ALL draft items (no supplier_id filter)
+            const res = await fetch('/api/items?status=DRAFT');
+            setDraftItems(await res.json());
+        } catch (error) { console.error('Failed to fetch draft items', error); }
     };
 
     // --- Helpers ---
@@ -311,11 +323,19 @@ export default function AdminSchedulePage() {
                 // If null, maybe we need to pick one?
                 // For MVP, let's assume Admin just manages existing ones or creates "Admin" bookings.
 
+                // Determine Supplier ID from selected items
+                // If items selected, use their supplier_id. All selected items must belong to same supplier (enforced in UI)
+                let targetSupplierId = user.supplier_id || 'admin-placeholder';
+                if (bookingForm.item_ids.length > 0) {
+                    const firstItem = draftItems.find(i => i.id === bookingForm.item_ids[0]);
+                    if (firstItem) targetSupplierId = firstItem.supplier_id;
+                }
+
                 const payload = {
-                    supplier_id: user.supplier_id || 'admin-placeholder', // Fallback
+                    supplier_id: targetSupplierId,
                     scheduled_date: currentDate,
                     expected_arrival_time: bookingForm.expected_arrival_time,
-                    item_ids: [], // Admin might not attach items
+                    item_ids: bookingForm.item_ids,
                     truck_license_plate: bookingForm.truck_license_plate,
                     truck_type: bookingForm.truck_type,
                     is_urgent: bookingForm.is_urgent,
@@ -392,7 +412,9 @@ export default function AdminSchedulePage() {
             {/* Header */}
             <header className="bg-white border-b border-slate-200 px-6 py-3 flex justify-between items-center shadow-sm z-20">
                 <div className="flex items-center gap-4">
-                    <h1 className="text-lg font-bold text-slate-800">📅 Admin Schedule Control</h1>
+                    <h1 className="text-lg font-bold text-fuji-blue flex items-center gap-2">
+                        <CalendarClock size={20} className="text-fuji-red" /> Admin Schedule Control
+                    </h1>
                 </div>
 
                 <div className="flex items-center gap-4 bg-slate-100 p-1 rounded-lg">
@@ -407,9 +429,9 @@ export default function AdminSchedulePage() {
                 <div className="flex items-center gap-2">
                     <button
                         onClick={() => setIsUrgentMode(!isUrgentMode)}
-                        className={`px-3 py-1 text-xs font-bold rounded-md transition-colors flex items-center gap-1 ${isUrgentMode ? 'bg-red-600 text-white shadow-lg animate-pulse' : 'bg-red-50 text-red-600 hover:bg-red-100'}`}
+                        className={`px-3 py-1 text-xs font-bold rounded-md transition-colors flex items-center gap-1 ${isUrgentMode ? 'bg-fuji-red text-white shadow-lg animate-pulse' : 'bg-red-50 text-fuji-red hover:bg-red-100'}`}
                     >
-                        {isUrgentMode ? '🔥 Urgent Mode ON' : '⚡ Request Urgent Booking'}
+                        {isUrgentMode ? <><Flame size={14} /> Urgent Mode ON</> : <><Zap size={14} /> Request Urgent Booking</>}
                     </button>
                 </div>
             </header>
@@ -493,13 +515,61 @@ export default function AdminSchedulePage() {
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in duration-200">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 m-4 animate-in zoom-in-95 duration-200">
                         <div className="flex justify-between items-center mb-6">
-                            <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-                                {isEditing ? '✏️ Edit Booking (Admin)' : '📅 Create Booking (Admin)'}
+                            <h2 className="text-xl font-bold text-fuji-charcoal flex items-center gap-2">
+                                {isEditing ? <><Edit size={20} className="text-fuji-red" /> Edit Booking (Admin)</> : <><Calendar size={20} className="text-fuji-blue" /> Create Booking (Admin)</>}
                             </h2>
                             <button onClick={() => setIsBookingModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
                         </div>
 
                         <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+                            {/* Item Selection */}
+                            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                                <h3 className="font-semibold text-slate-700 mb-2">Select Items (Draft)</h3>
+                                {draftItems.length === 0 ? (
+                                    <p className="text-sm text-slate-500 italic">No draft items available.</p>
+                                ) : (
+                                    <div className="space-y-2 max-h-40 overflow-y-auto pr-2">
+                                        {draftItems.map(item => (
+                                            <label key={item.id} className="flex items-center gap-3 p-2 bg-white rounded-lg border border-slate-200 cursor-pointer hover:border-blue-300 transition-colors">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={bookingForm.item_ids.includes(item.id)}
+                                                    onChange={(e) => {
+                                                        const isChecked = e.target.checked;
+                                                        setBookingForm(prev => {
+                                                            let newIds = [...prev.item_ids];
+
+                                                            if (isChecked) {
+                                                                // VALIDATION: Check if same supplier
+                                                                if (newIds.length > 0) {
+                                                                    const existingItem = draftItems.find(i => i.id === newIds[0]);
+                                                                    if (existingItem && existingItem.supplier_id !== item.supplier_id) {
+                                                                        alert(`Cannot mix items from different suppliers.\nExisting: ${existingItem.supplier_name}\nNew: ${item.supplier_name}`);
+                                                                        return prev;
+                                                                    }
+                                                                }
+                                                                newIds.push(item.id);
+                                                            } else {
+                                                                newIds = newIds.filter(id => id !== item.id);
+                                                            }
+                                                            return { ...prev, item_ids: newIds };
+                                                        });
+                                                    }}
+                                                    className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                                                />
+                                                <div className="flex-1 text-sm grid grid-cols-[1fr,auto] gap-2">
+                                                    <div>
+                                                        <div className="font-medium text-slate-800">{item.supplier_name}</div>
+                                                        <div className="text-slate-500 text-xs">PO: {item.po_number} - {item.product_name}</div>
+                                                    </div>
+                                                    <div className="font-bold text-slate-700">x{item.quantity}</div>
+                                                </div>
+                                            </label>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
                             {/* Admin Controls: Dock & Time */}
                             <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
                                 <div>
@@ -641,7 +711,7 @@ export default function AdminSchedulePage() {
             {isDeleteConfirmOpen && selectedBooking && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[60] animate-in fade-in duration-200">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 m-4 animate-in zoom-in-95 duration-200">
-                        <h2 className="text-xl font-bold text-red-600 mb-4">⚠️ Confirm Cancellation</h2>
+                        <h2 className="text-xl font-bold text-fuji-red mb-4 flex items-center gap-2"><AlertTriangle size={24} /> Confirm Cancellation</h2>
                         <p className="text-slate-700 mb-6">
                             Are you sure you want to cancel booking <strong>{selectedBooking.booking_ref}</strong>?
                             <br /><br />

@@ -45,8 +45,7 @@ export async function PUT(request, context) {
                 quantity = $3, 
                 unit = $4, 
                 pallet_qty = $5, 
-                remark = $6,
-                updated_at = NOW()
+                remark = $6
             WHERE id = $7
             RETURNING *
         `;

@@ -22,7 +22,7 @@ export async function PUT(request, context) {
         client = await pool.connect();
         const params = await context.params;
         const { id } = params;
-        const { password, role, supplier_id } = await request.json();
+        const { password, role, supplier_id, username } = await request.json();
 
         // Build dynamic query
         let query = 'UPDATE users SET role = $1, supplier_id = $2';
@@ -33,6 +33,12 @@ export async function PUT(request, context) {
             const password_hash = await bcrypt.hash(password, 10);
             query += `, password_hash = $${idx}`;
             values.push(password_hash);
+            idx++;
+        }
+
+        if (username) {
+            query += `, username = $${idx}`;
+            values.push(username);
             idx++;
         }
 

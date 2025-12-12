@@ -15,6 +15,7 @@ export async function POST(request) {
             item_ids, // Array of booking_item UUIDs
             truck_license_plate,
             truck_type,
+            driver_phone, // New Field
             is_urgent,
             expected_unload_duration,
             dock_id,
@@ -24,9 +25,9 @@ export async function POST(request) {
         // Basic Validation
         // Admins can create empty bookings (no items)
         const isItemRequired = user_role !== 'admin';
-        if (!supplier_id || !scheduled_date || !expected_arrival_time || !dock_id || (isItemRequired && (!item_ids || item_ids.length === 0))) {
+        if (!supplier_id || !scheduled_date || !expected_arrival_time || !dock_id || !driver_phone || (isItemRequired && (!item_ids || item_ids.length === 0))) {
             console.error('[Create Booking] Missing fields');
-            return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+            return NextResponse.json({ error: 'Missing required fields (including driver phone)' }, { status: 400 });
         }
 
         // 4 PM Rule Validation
@@ -110,10 +111,11 @@ export async function POST(request) {
         expected_unload_duration,
         truck_license_plate,
         truck_type,
+        driver_phone,
         is_urgent,
         status,
         dock_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'booked', $9)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'booked', $10)
       RETURNING id;
     `;
 
@@ -125,6 +127,7 @@ export async function POST(request) {
             expected_unload_duration || '1 hour', // Default duration if not provided
             truck_license_plate,
             truck_type,
+            driver_phone,
             is_urgent || false,
             dock_id
         ];

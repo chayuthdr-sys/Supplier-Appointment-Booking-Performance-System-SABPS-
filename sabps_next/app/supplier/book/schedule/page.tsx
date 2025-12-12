@@ -23,6 +23,7 @@ interface Booking {
     truck_type: string;
     is_urgent: boolean;
     truck_license_plate: string;
+    driver_phone: string; // New Field
     status: string;
     scheduled_date: string;
     is_locked: boolean;
@@ -71,7 +72,13 @@ export default function GanttBookingPage() {
     const dateInputRef = useRef<HTMLInputElement>(null);
 
     // State
-    const [currentDate, setCurrentDate] = useState(new Date().toISOString().split('T')[0]);
+    const [currentDate, setCurrentDate] = useState(() => {
+        const d = new Date();
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    });
     const [docks, setDocks] = useState<Dock[]>([]);
     const [bookings, setBookings] = useState<Booking[]>([]);
     const [draftItems, setDraftItems] = useState<Item[]>([]);
@@ -91,6 +98,7 @@ export default function GanttBookingPage() {
     const [bookingForm, setBookingForm] = useState({
         item_ids: [] as number[],
         truck_license_plate: '',
+        driver_phone: '',
         truck_type: '4W',
         is_urgent: false,
         duration_minutes: 30
@@ -178,6 +186,18 @@ export default function GanttBookingPage() {
     };
 
     // --- Helpers ---
+    const getDurationForTruckType = (truckType: string): number => {
+        // 4W -> 30 mins
+        if (truckType === '4W') return 30;
+        // 6W - 12W -> 60 mins
+        if (['6W', '10W', '12W'].includes(truckType)) return 60;
+        // 18W - 22W (Trailer) -> 120 mins
+        if (['18W', '22W', 'Trailer'].includes(truckType)) return 120;
+
+        // Fallback for unknown types (safeguard)
+        return 60;
+    };
+
     const handleDateChange = (days: number) => {
         const date = new Date(currentDate);
         date.setDate(date.getDate() + days);
@@ -254,15 +274,15 @@ export default function GanttBookingPage() {
         setIsEditing(false);
 
         const defaultTruck = '4W';
-        const standard = truckStandards.find(s => s.truck_type === defaultTruck);
-        const minDuration = standard ? standard.min_duration_minutes : 30;
+        const fixedDuration = getDurationForTruckType(defaultTruck);
 
         setBookingForm({
             item_ids: [],
             truck_license_plate: '',
+            driver_phone: '',
             truck_type: defaultTruck,
             is_urgent: isUrgentMode,
-            duration_minutes: minDuration
+            duration_minutes: fixedDuration
         });
         setIsBookingModalOpen(true);
     };
@@ -293,11 +313,12 @@ export default function GanttBookingPage() {
         }
 
         setBookingForm({
-            item_ids: [], // We don't support editing items in this modal yet, just truck/time
+            item_ids: [],
             truck_license_plate: selectedBooking.truck_license_plate,
+            driver_phone: selectedBooking.driver_phone || '',
             truck_type: selectedBooking.truck_type,
             is_urgent: selectedBooking.is_urgent,
-            duration_minutes: duration
+            duration_minutes: getDurationForTruckType(selectedBooking.truck_type)
         });
 
         setSelectedSlot({
@@ -325,6 +346,7 @@ export default function GanttBookingPage() {
                 // UPDATE
                 const payload = {
                     truck_license_plate: bookingForm.truck_license_plate,
+                    driver_phone: bookingForm.driver_phone,
                     truck_type: bookingForm.truck_type,
                     is_urgent: bookingForm.is_urgent,
                     // Note: Dock and Time are NOT editable in this simple modal for Supplier, 
@@ -362,6 +384,7 @@ export default function GanttBookingPage() {
                     expected_arrival_time: selectedSlot.time,
                     item_ids: bookingForm.item_ids,
                     truck_license_plate: bookingForm.truck_license_plate,
+                    driver_phone: bookingForm.driver_phone,
                     truck_type: bookingForm.truck_type,
                     is_urgent: bookingForm.is_urgent,
                     dock_id: selectedSlot.dockId,
@@ -523,7 +546,13 @@ export default function GanttBookingPage() {
                         />
                     </div>
                     <button onClick={() => handleDateChange(1)} className="p-2 hover:bg-white rounded-md transition-all shadow-sm"><ChevronRight size={20} /></button>
-                    <button onClick={() => setCurrentDate(new Date().toISOString().split('T')[0])} className="px-3 py-1 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-md">Today</button>
+                    <button onClick={() => {
+                        const d = new Date();
+                        const year = d.getFullYear();
+                        const month = String(d.getMonth() + 1).padStart(2, '0');
+                        const day = String(d.getDate()).padStart(2, '0');
+                        setCurrentDate(`${year}-${month}-${day}`);
+                    }} className="px-3 py-1 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-md">Today</button>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -691,6 +720,18 @@ export default function GanttBookingPage() {
                                         className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                         value={bookingForm.truck_license_plate}
                                         onChange={(e) => setBookingForm({ ...bookingForm, truck_license_plate: e.target.value })}
+                                        placeholder="Ex: 1AB-1234"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-700 mb-1">Driver Phone *</label>
+                                    <input
+                                        type="tel"
+                                        className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        value={bookingForm.driver_phone}
+                                        onChange={(e) => setBookingForm({ ...bookingForm, driver_phone: e.target.value })}
+                                        placeholder="08x-xxx-xxxx"
+                                        required
                                     />
                                 </div>
                                 <div>
@@ -700,27 +741,26 @@ export default function GanttBookingPage() {
                                         value={bookingForm.truck_type}
                                         onChange={(e) => {
                                             const newType = e.target.value;
-                                            const standard = truckStandards.find(s => s.truck_type === newType);
-                                            const newMin = standard ? standard.min_duration_minutes : 30;
-                                            setBookingForm({ ...bookingForm, truck_type: newType, duration_minutes: newMin });
+                                            const newDuration = getDurationForTruckType(newType);
+                                            setBookingForm({ ...bookingForm, truck_type: newType, duration_minutes: newDuration });
                                         }}
                                     >
-                                        {truckStandards.map(t => <option key={t.truck_type} value={t.truck_type}>{t.truck_type}</option>)}
+                                        <option value="4W">4W</option>
+                                        <option value="6W">6W</option>
+                                        <option value="10W">10W</option>
+                                        <option value="12W">12W</option>
+                                        <option value="18W">18W</option>
+                                        <option value="22W">22W</option>
+                                        <option value="Trailer">Trailer</option>
                                     </select>
                                 </div>
                             </div>
 
                             <div>
                                 <label className="block text-sm font-semibold text-slate-700 mb-1">Duration (minutes)</label>
-                                <select
-                                    className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
-                                    value={bookingForm.duration_minutes}
-                                    onChange={(e) => setBookingForm({ ...bookingForm, duration_minutes: parseInt(e.target.value) })}
-                                >
-                                    {[30, 60, 90, 120, 150, 180].map(m => (
-                                        <option key={m} value={m}>{m} minutes</option>
-                                    ))}
-                                </select>
+                                <div className="p-2 bg-slate-100 border border-slate-300 rounded-lg text-slate-600 font-medium">
+                                    {bookingForm.duration_minutes} minutes (Fixed for {bookingForm.truck_type})
+                                </div>
                             </div>
 
                             <div className="flex items-center gap-2">
@@ -782,6 +822,10 @@ export default function GanttBookingPage() {
                                 <div className="flex justify-between">
                                     <span className="text-slate-500">Truck:</span>
                                     <span className="font-semibold">{selectedBooking.truck_license_plate} ({selectedBooking.truck_type})</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500">Driver Phone:</span>
+                                    <span className="font-semibold">{selectedBooking.driver_phone || '-'}</span>
                                 </div>
                                 <div className="flex justify-between">
                                     <span className="text-slate-500">Duration:</span>

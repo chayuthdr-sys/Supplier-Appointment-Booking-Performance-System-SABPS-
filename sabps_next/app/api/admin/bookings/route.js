@@ -5,8 +5,9 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
+    const dock = searchParams.get('dock');
     const status = searchParams.get('status');
-    const search = searchParams.get('search'); // Ref or Supplier Name
+    const search = searchParams.get('search');
 
     const client = await pool.connect();
     try {
@@ -24,9 +25,12 @@ export async function GET(request) {
                 b.scheduled_date,
                 b.is_locked,
                 b.truck_license_plate,
+                b.driver_phone,
                 COUNT(bi.id) as item_count,
                 be.actual_in_time,
                 be.actual_out_time,
+                be.arrival_status,
+                be.arrival_remark,
                 ex.incident_type
             FROM bookings b
             LEFT JOIN docks d ON b.dock_id = d.id
@@ -53,13 +57,17 @@ export async function GET(request) {
             query += ` AND b.status = $${paramIndex++}`;
             params.push(status);
         }
+        if (dock && dock !== 'all') {
+            query += ` AND b.dock_id = $${paramIndex++}`;
+            params.push(dock);
+        }
         if (search) {
-            query += ` AND (b.booking_ref ILIKE $${paramIndex} OR u.username ILIKE $${paramIndex})`;
+            query += ` AND (b.booking_ref ILIKE $${paramIndex} OR u.username ILIKE $${paramIndex} OR s.name ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
             paramIndex++;
         }
 
-        query += ` GROUP BY b.id, d.dock_name, u.username, s.name, be.actual_in_time, be.actual_out_time, ex.incident_type`;
+        query += ` GROUP BY b.id, d.dock_name, u.username, s.name, be.actual_in_time, be.actual_out_time, be.arrival_status, be.arrival_remark, ex.incident_type`;
         query += ` ORDER BY b.scheduled_date DESC, b.expected_arrival_time ASC`;
 
         console.log("--- Admin Booking Query ---");

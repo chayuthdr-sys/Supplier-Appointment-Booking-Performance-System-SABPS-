@@ -12,6 +12,8 @@ export async function POST(request, { params }) {
             actual_out_time,
             items, // Array of { id, actual_qty, actual_remark }
             exception_data, // { incident_type, incident_reason }
+            arrival_status, // New: 'Late', 'Early', 'Wrong Date'
+            arrival_remark, // New: 'Traffic', etc.
             recorded_by // User ID
         } = body;
 
@@ -19,18 +21,20 @@ export async function POST(request, { params }) {
 
         await client.query('BEGIN');
 
-        // 1. Upsert Booking Events (Actual Times)
+        // 1. Upsert Booking Events (Actual Times & Status)
         // using ON CONFLICT to update if exists
         const eventQuery = `
-            INSERT INTO booking_events (booking_id, actual_in_time, actual_out_time, recorded_by)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO booking_events (booking_id, actual_in_time, actual_out_time, recorded_by, arrival_status, arrival_remark)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (booking_id) 
             DO UPDATE SET 
                 actual_in_time = EXCLUDED.actual_in_time,
                 actual_out_time = EXCLUDED.actual_out_time,
-                recorded_by = EXCLUDED.recorded_by;
+                recorded_by = EXCLUDED.recorded_by,
+                arrival_status = EXCLUDED.arrival_status,
+                arrival_remark = EXCLUDED.arrival_remark;
         `;
-        await client.query(eventQuery, [id, actual_in_time, actual_out_time, recorded_by]);
+        await client.query(eventQuery, [id, actual_in_time, actual_out_time, recorded_by, arrival_status, arrival_remark]);
 
         // 2. Update Items
         if (items && items.length > 0) {
@@ -46,8 +50,15 @@ export async function POST(request, { params }) {
             }
         }
 
-        // 3. Update Booking Status to 'arrived' (User requested rename from completed)
-        await client.query(`UPDATE bookings SET status = 'arrived' WHERE id = $1`, [id]);
+        // 3. Update Booking Status
+        // If Out Time is set -> 'completed'
+        // If only In Time is set -> 'arrived'
+        let newStatus = 'arrived';
+        if (actual_out_time) {
+            newStatus = 'completed';
+        }
+
+        await client.query(`UPDATE bookings SET status = $1 WHERE id = $2`, [newStatus, id]);
 
         // 4. Create Exception (if provided)
         if (exception_data && exception_data.incident_type) {

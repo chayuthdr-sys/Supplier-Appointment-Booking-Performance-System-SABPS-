@@ -20,11 +20,20 @@ interface Booking {
     expected_arrival_time: string; // "HH:MM:SS"
     expected_unload_duration: any; // Postgres interval
     supplier_id: string;
+    supplier_name?: string; // JOINed field
     truck_type: string;
     is_urgent: boolean;
     truck_license_plate: string;
+    driver_phone?: string; // New Field
     status: string;
     scheduled_date: string;
+    items?: { id: number, product_name: string }[]; // Updated structure
+    item_ids?: number[]; // Legacy/Form use
+}
+
+interface Supplier {
+    id: string;
+    name: string;
 }
 
 interface Item {
@@ -75,6 +84,7 @@ export default function AdminSchedulePage() {
     const [docks, setDocks] = useState<Dock[]>([]);
     const [bookings, setBookings] = useState<Booking[]>([]);
     const [draftItems, setDraftItems] = useState<Item[]>([]);
+    const [suppliers, setSuppliers] = useState<Supplier[]>([]); // New state
     const [truckStandards, setTruckStandards] = useState<TruckStandard[]>([]);
 
     // Modal State
@@ -83,12 +93,14 @@ export default function AdminSchedulePage() {
     const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
     const [selectedSlot, setSelectedSlot] = useState<{ dockId: number, time: string } | null>(null);
     const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+    const [selectedSupplierId, setSelectedSupplierId] = useState<string>(''); // New state for Create mode
     const [isUrgentMode, setIsUrgentMode] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
 
     const [bookingForm, setBookingForm] = useState({
         item_ids: [] as number[],
         truck_license_plate: '',
+        driver_phone: '',
         truck_type: '4W',
         is_urgent: false,
         duration_minutes: 30,
@@ -107,8 +119,18 @@ export default function AdminSchedulePage() {
             fetchDocks();
             fetchTruckStandards();
             fetchDraftItems();
+            fetchSuppliers();
         }
     }, [user, authLoading]);
+
+    // ...
+
+    const fetchSuppliers = async () => {
+        try {
+            const res = await fetch('/api/admin/suppliers');
+            setSuppliers(await res.json());
+        } catch (error) { console.error('Failed to fetch suppliers', error); }
+    };
 
     useEffect(() => {
         if (user?.role === 'admin') {
@@ -134,8 +156,17 @@ export default function AdminSchedulePage() {
     const fetchBookings = async () => {
         try {
             const res = await fetch(`/api/bookings?date=${currentDate}`);
-            setBookings(await res.json());
-        } catch (error) { console.error('Failed to fetch bookings', error); }
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                setBookings(data);
+            } else {
+                console.error('Fetch bookings returned non-array:', data);
+                setBookings([]);
+            }
+        } catch (error) {
+            console.error('Failed to fetch bookings', error);
+            setBookings([]);
+        }
     };
 
     const fetchTruckStandards = async () => {
@@ -168,14 +199,17 @@ export default function AdminSchedulePage() {
     };
 
     const getDurationSlots = (durationInterval: any) => {
+        if (!durationInterval) return 2; // Default if missing
         if (typeof durationInterval === 'string') {
             const match = durationInterval.match(/(\d+)\s*minutes?/);
             if (match && match[1]) {
                 return parseInt(match[1]) / SLOT_DURATION;
             }
         }
-        if (typeof durationInterval === 'object' && durationInterval.minutes) return durationInterval.minutes / SLOT_DURATION;
-        if (typeof durationInterval === 'object' && durationInterval.hours) return (durationInterval.hours * 60) / SLOT_DURATION;
+        if (typeof durationInterval === 'object') {
+            if (durationInterval.minutes) return durationInterval.minutes / SLOT_DURATION;
+            if (durationInterval.hours) return (durationInterval.hours * 60) / SLOT_DURATION;
+        }
         return 2;
     };
 
@@ -208,6 +242,7 @@ export default function AdminSchedulePage() {
 
         setSelectedSlot({ dockId, time: timeLabel });
         setIsEditing(false);
+        setSelectedSupplierId(''); // Reset for new booking
 
         const defaultTruck = '4W';
         const standard = truckStandards.find(s => s.truck_type === defaultTruck);
@@ -216,6 +251,7 @@ export default function AdminSchedulePage() {
         setBookingForm({
             item_ids: [],
             truck_license_plate: '',
+            driver_phone: '',
             truck_type: defaultTruck,
             is_urgent: isUrgentMode,
             duration_minutes: minDuration,
@@ -231,7 +267,7 @@ export default function AdminSchedulePage() {
         setIsManageModalOpen(true);
     };
 
-    const handleEditBooking = () => {
+    const handleEditBooking = async () => {
         if (!selectedBooking) return;
 
         let duration = 30;
@@ -242,15 +278,52 @@ export default function AdminSchedulePage() {
             duration = (selectedBooking.expected_unload_duration.minutes || 0) + (selectedBooking.expected_unload_duration.hours || 0) * 60;
         }
 
-        setBookingForm({
-            item_ids: [],
-            truck_license_plate: selectedBooking.truck_license_plate,
-            truck_type: selectedBooking.truck_type,
-            is_urgent: selectedBooking.is_urgent,
-            duration_minutes: duration,
-            dock_id: selectedBooking.dock_id,
-            expected_arrival_time: selectedBooking.expected_arrival_time
-        });
+        // Fetch items attached to this booking
+        try {
+            const res = await fetch(`/api/items?booking_id=${selectedBooking.id}`);
+            const attachedItems = await res.json();
+
+            // Merge with existing draft items to ensure they show up in the list
+            // We need to avoid duplicates if for some reason an item is in both lists (unlikely but possible if logic is weird)
+            setDraftItems(prev => {
+                const newItems = [...prev];
+                attachedItems.forEach((item: Item) => {
+                    if (!newItems.find(i => i.id === item.id)) {
+                        newItems.push(item);
+                    }
+                });
+                return newItems;
+            });
+
+            // Extract IDs from attached items if not already in booking object (though booking object usually has them)
+            // But relying on API fetch is safer for current state
+            const attachedIds = attachedItems.map((i: Item) => i.id);
+
+            setBookingForm({
+                item_ids: attachedIds, // Use fresh IDs from API
+                truck_license_plate: selectedBooking.truck_license_plate,
+                driver_phone: selectedBooking.driver_phone || '',
+                truck_type: selectedBooking.truck_type,
+                is_urgent: selectedBooking.is_urgent,
+                duration_minutes: duration,
+                dock_id: selectedBooking.dock_id,
+                expected_arrival_time: selectedBooking.expected_arrival_time
+            });
+
+        } catch (error) {
+            console.error('Failed to fetch booking items', error);
+            // Fallback to existing data
+            setBookingForm({
+                item_ids: selectedBooking.item_ids || [],
+                truck_license_plate: selectedBooking.truck_license_plate,
+                driver_phone: selectedBooking.driver_phone || '',
+                truck_type: selectedBooking.truck_type,
+                is_urgent: selectedBooking.is_urgent,
+                duration_minutes: duration,
+                dock_id: selectedBooking.dock_id,
+                expected_arrival_time: selectedBooking.expected_arrival_time
+            });
+        }
 
         setSelectedSlot({
             dockId: selectedBooking.dock_id,
@@ -285,17 +358,22 @@ export default function AdminSchedulePage() {
                 // UPDATE (PUT)
                 const payload = {
                     truck_license_plate: bookingForm.truck_license_plate,
+                    driver_phone: bookingForm.driver_phone,
                     truck_type: bookingForm.truck_type,
                     is_urgent: bookingForm.is_urgent,
                     dock_id: bookingForm.dock_id,
                     expected_arrival_time: bookingForm.expected_arrival_time,
                     expected_unload_duration: bookingForm.duration_minutes,
-                    user_role: 'admin'
+                    item_ids: bookingForm.item_ids, // Include items
+                    user_role: user?.role || 'admin'
                 };
 
                 const res = await fetch(`/api/bookings/${selectedBooking.id}`, {
                     method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-User-Role': user?.role || 'admin'
+                    },
                     body: JSON.stringify(payload)
                 });
 
@@ -323,12 +401,20 @@ export default function AdminSchedulePage() {
                 // If null, maybe we need to pick one?
                 // For MVP, let's assume Admin just manages existing ones or creates "Admin" bookings.
 
-                // Determine Supplier ID from selected items
-                // If items selected, use their supplier_id. All selected items must belong to same supplier (enforced in UI)
-                let targetSupplierId = user.supplier_id || 'admin-placeholder';
-                if (bookingForm.item_ids.length > 0) {
+                // Determine Supplier ID logic:
+                // If creating, user MUST have selected a supplier (unless logic changes)
+                // But we fallback to item's supplier or admin placeholder if really needed
+                let targetSupplierId = selectedSupplierId;
+
+                if (!targetSupplierId && bookingForm.item_ids.length > 0) {
                     const firstItem = draftItems.find(i => i.id === bookingForm.item_ids[0]);
                     if (firstItem) targetSupplierId = firstItem.supplier_id;
+                }
+
+                if (!targetSupplierId) {
+                    alert('Please select a Supplier first.');
+                    setSubmitting(false);
+                    return;
                 }
 
                 const payload = {
@@ -337,11 +423,12 @@ export default function AdminSchedulePage() {
                     expected_arrival_time: bookingForm.expected_arrival_time,
                     item_ids: bookingForm.item_ids,
                     truck_license_plate: bookingForm.truck_license_plate,
+                    driver_phone: bookingForm.driver_phone,
                     truck_type: bookingForm.truck_type,
                     is_urgent: bookingForm.is_urgent,
                     dock_id: bookingForm.dock_id,
                     expected_unload_duration: `${bookingForm.duration_minutes} minutes`,
-                    user_role: 'admin'
+                    user_role: user?.role || 'admin'
                 };
 
                 const res = await fetch('/api/bookings/create', {
@@ -377,13 +464,14 @@ export default function AdminSchedulePage() {
 
         setSubmitting(true);
         try {
-            console.log(`[DELETE Request] URL: /api/bookings/${selectedBooking.id}?user_role=admin`);
-            // Send role in Query Param (Most reliable for DELETE)
-            const res = await fetch(`/api/bookings/${selectedBooking.id}?user_role=admin`, {
+            console.log(`[DELETE Request] URL: /api/bookings/${selectedBooking.id}`);
+            const res = await fetch(`/api/bookings/${selectedBooking.id}`, {
                 method: 'DELETE',
                 headers: {
-                    'Content-Type': 'application/json'
-                }
+                    'Content-Type': 'application/json',
+                    'X-User-Role': user?.role || 'admin'
+                },
+                body: JSON.stringify({ user_role: user?.role || 'admin' })
             });
 
             console.log(`[DELETE Response] Status: ${res.status}`);
@@ -491,15 +579,15 @@ export default function AdminSchedulePage() {
                                             <div
                                                 key={booking.id}
                                                 onClick={(e) => { e.stopPropagation(); handleBookingClick(booking); }}
-                                                className="absolute top-1 bottom-1 rounded-md shadow-sm border flex items-center justify-center gap-2 text-xs font-medium transition-all hover:scale-[1.02] hover:shadow-md z-0 bg-purple-100 border-purple-300 text-purple-700 cursor-pointer"
+                                                className="absolute top-1 bottom-1 rounded-md shadow-sm border flex flex-col items-center justify-center text-[10px] font-medium transition-all hover:scale-[1.02] hover:shadow-md z-0 bg-purple-100 border-purple-300 text-purple-700 cursor-pointer overflow-hidden p-1 leading-tight text-center"
                                                 style={{
                                                     left: `${startSlot * 80}px`,
                                                     width: `${duration * 80 - 4}px`
                                                 }}
-                                                title={`Ref: ${booking.booking_ref}\nTime: ${booking.expected_arrival_time}\nTruck: ${booking.truck_type}`}
+                                                title={`Supplier: ${booking.supplier_name || 'N/A'}\nProducts: ${booking.items?.map(i => i.product_name).join(', ') || 'No Items'}\nRef: ${booking.booking_ref}`}
                                             >
-                                                <Truck size={14} />
-                                                <span className="truncate">{booking.booking_ref}</span>
+                                                <div className="font-bold truncate w-full">{booking.supplier_name || booking.booking_ref}</div>
+                                                <div className="truncate w-full opacity-75">{booking.items?.[0]?.product_name || 'No Items'} {booking.items && booking.items.length > 1 ? `+${booking.items.length - 1}` : ''}</div>
                                             </div>
                                         );
                                     })}
@@ -522,53 +610,64 @@ export default function AdminSchedulePage() {
                         </div>
 
                         <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
-                            {/* Item Selection */}
-                            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                                <h3 className="font-semibold text-slate-700 mb-2">Select Items (Draft)</h3>
-                                {draftItems.length === 0 ? (
-                                    <p className="text-sm text-slate-500 italic">No draft items available.</p>
-                                ) : (
-                                    <div className="space-y-2 max-h-40 overflow-y-auto pr-2">
-                                        {draftItems.map(item => (
-                                            <label key={item.id} className="flex items-center gap-3 p-2 bg-white rounded-lg border border-slate-200 cursor-pointer hover:border-blue-300 transition-colors">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={bookingForm.item_ids.includes(item.id)}
-                                                    onChange={(e) => {
-                                                        const isChecked = e.target.checked;
-                                                        setBookingForm(prev => {
-                                                            let newIds = [...prev.item_ids];
 
-                                                            if (isChecked) {
-                                                                // VALIDATION: Check if same supplier
-                                                                if (newIds.length > 0) {
-                                                                    const existingItem = draftItems.find(i => i.id === newIds[0]);
-                                                                    if (existingItem && existingItem.supplier_id !== item.supplier_id) {
-                                                                        alert(`Cannot mix items from different suppliers.\nExisting: ${existingItem.supplier_name}\nNew: ${item.supplier_name}`);
-                                                                        return prev;
-                                                                    }
-                                                                }
-                                                                newIds.push(item.id);
-                                                            } else {
-                                                                newIds = newIds.filter(id => id !== item.id);
-                                                            }
-                                                            return { ...prev, item_ids: newIds };
-                                                        });
-                                                    }}
-                                                    className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-                                                />
-                                                <div className="flex-1 text-sm grid grid-cols-[1fr,auto] gap-2">
-                                                    <div>
-                                                        <div className="font-medium text-slate-800">{item.supplier_name}</div>
-                                                        <div className="text-slate-500 text-xs">PO: {item.po_number} - {item.product_name}</div>
-                                                    </div>
-                                                    <div className="font-bold text-slate-700">x{item.quantity}</div>
-                                                </div>
-                                            </label>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                            {/* Supplier Selection (Create Mode Only) */}
+                            {!isEditing && (
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-700 mb-1">Select Supplier</label>
+                                    <select
+                                        className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        value={selectedSupplierId}
+                                        onChange={(e) => {
+                                            setSelectedSupplierId(e.target.value);
+                                            setBookingForm(prev => ({ ...prev, item_ids: [] })); // Reset items on supplier change
+                                        }}
+                                    >
+                                        <option value="">-- Select Supplier --</option>
+                                        {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                    </select>
+                                </div>
+                            )}
+
+                            {/* Item Selection (Filtered by Supplier) */}
+                            {(isEditing || selectedSupplierId) && (
+                                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                                    <h3 className="font-semibold text-slate-700 mb-2">Select Items (Draft)</h3>
+                                    {draftItems.filter(i => i.supplier_id === (isEditing ? selectedBooking?.supplier_id : selectedSupplierId)).length === 0 ? (
+                                        <p className="text-sm text-slate-500 italic">No draft items available for this supplier.</p>
+                                    ) : (
+                                        <div className="space-y-2 max-h-40 overflow-y-auto pr-2">
+                                            {draftItems
+                                                .filter(i => i.supplier_id === (isEditing ? selectedBooking?.supplier_id : selectedSupplierId))
+                                                .map(item => (
+                                                    <label key={item.id} className="flex items-center gap-3 p-2 bg-white rounded-lg border border-slate-200 cursor-pointer hover:border-blue-300 transition-colors">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={bookingForm.item_ids.includes(item.id)}
+                                                            onChange={(e) => {
+                                                                const isChecked = e.target.checked;
+                                                                setBookingForm(prev => {
+                                                                    let newIds = [...prev.item_ids];
+                                                                    if (isChecked) newIds.push(item.id);
+                                                                    else newIds = newIds.filter(id => id !== item.id);
+                                                                    return { ...prev, item_ids: newIds };
+                                                                });
+                                                            }}
+                                                            className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                                                        />
+                                                        <div className="flex-1 text-sm grid grid-cols-[1fr,auto] gap-2">
+                                                            <div>
+                                                                <div className="font-medium text-slate-800">{item.product_name}</div>
+                                                                <div className="text-slate-500 text-xs">PO: {item.po_number}</div>
+                                                            </div>
+                                                            <div className="font-bold text-slate-700">x{item.quantity}</div>
+                                                        </div>
+                                                    </label>
+                                                ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             {/* Admin Controls: Dock & Time */}
                             <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
@@ -602,6 +701,17 @@ export default function AdminSchedulePage() {
                                         className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                         value={bookingForm.truck_license_plate}
                                         onChange={(e) => setBookingForm({ ...bookingForm, truck_license_plate: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-700 mb-1">Driver Phone *</label>
+                                    <input
+                                        type="tel"
+                                        className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        value={bookingForm.driver_phone}
+                                        onChange={(e) => setBookingForm({ ...bookingForm, driver_phone: e.target.value })}
+                                        placeholder="08x-xxx-xxxx"
+                                        required
                                     />
                                 </div>
                                 <div>
@@ -671,6 +781,10 @@ export default function AdminSchedulePage() {
 
                         <div className="space-y-4 mb-8">
                             <div className="flex justify-between">
+                                <span className="text-slate-500">Supplier:</span>
+                                <span className="font-semibold text-fuji-blue">{selectedBooking.supplier_name || selectedBooking.supplier_id}</span>
+                            </div>
+                            <div className="flex justify-between">
                                 <span className="text-slate-500">Ref:</span>
                                 <span className="font-semibold">{selectedBooking.booking_ref}</span>
                             </div>
@@ -685,6 +799,10 @@ export default function AdminSchedulePage() {
                             <div className="flex justify-between">
                                 <span className="text-slate-500">Truck:</span>
                                 <span className="font-semibold">{selectedBooking.truck_license_plate} ({selectedBooking.truck_type})</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-slate-500">Driver Phone:</span>
+                                <span className="font-semibold">{selectedBooking.driver_phone || '-'}</span>
                             </div>
                         </div>
 

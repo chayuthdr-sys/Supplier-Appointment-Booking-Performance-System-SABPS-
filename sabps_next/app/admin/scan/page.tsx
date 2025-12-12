@@ -12,6 +12,7 @@ export default function AdminScanPage() {
     const [loading, setLoading] = useState(false);
     const [bookingData, setBookingData] = useState(null);
     const [error, setError] = useState('');
+    const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
 
     // Form State for Actuals
     const [actuals, setActuals] = useState({
@@ -20,12 +21,36 @@ export default function AdminScanPage() {
         items: [] // { id, quantity, remark, actual_qty, actual_remark }
     });
 
+    // Arrival Status State (New)
+    const [arrivalStatus, setArrivalStatus] = useState({
+        status: '', // 'Late', 'Early', 'Wrong Date', 'On Time'
+        remark: ''
+    });
+
     // Exception State
     const [isExceptionOpen, setIsExceptionOpen] = useState(false);
     const [exceptionData, setExceptionData] = useState({
-        incident_type: 'Late Arrival',
+        incident_type: '',
         incident_reason: ''
     });
+
+    // Auto-detect arrival status
+    useEffect(() => {
+        if (bookingData && bookingData.analysis) {
+            const { status, message } = bookingData.analysis;
+
+            // Set Arrival Status (Time Irregularity)
+            // This is distinct from "Exceptions" (Waivers)
+            setArrivalStatus(prev => ({
+                ...prev,
+                status: status,
+                remark: message // Default remark from analysis
+            }));
+
+            // We do NOT auto-open Exception panel anymore.
+            // Exception panel is strictly for manual reporting of waivers/damages.
+        }
+    }, [bookingData]);
 
     // Scanner logic
     useEffect(() => {
@@ -48,7 +73,6 @@ export default function AdminScanPage() {
 
             function onScanFailure(error) {
                 // handle scan failure, usually better to ignore and keep scanning.
-                // console.warn(`Code scan error = ${error}`);
             }
 
             return () => {
@@ -76,25 +100,45 @@ export default function AdminScanPage() {
 
             // Initialize Form Data
             const now = new Date();
-            // Format for datetime-local: YYYY-MM-DDTHH:MM
             const localISOTime = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString().slice(0, 16);
 
+            // Logic:
+            // 1. If actual_in_time exists in DB, use it (do not overwrite).
+            // 2. If actual_in_time is missing, default to NOW (Arrival Scan).
+            // 3. If actual_in_time exists, assume this is Departure Scan -> Default actual_out_time to NOW.
+
+            let inTime = '';
+            let outTime = '';
+
+            if (data.booking.actual_in_time) {
+                // Existing In Time (Format for input)
+                const inDate = new Date(data.booking.actual_in_time);
+                inTime = new Date(inDate.getTime() - (inDate.getTimezoneOffset() * 60000)).toISOString().slice(0, 16);
+
+                // Default Out Time to Now (since In Time is already there)
+                outTime = localISOTime;
+            } else {
+                // New Arrival
+                inTime = localISOTime;
+                outTime = '';
+            }
+
             setActuals({
-                actual_in_time: localISOTime,
-                items: data.items.map(i => ({
-                    id: i.id,
-                    product_name: i.product_name,
-                    planned_qty: i.quantity, // reference
-                    actual_qty: i.quantity, // default to planned
-                    actual_remark: ''
+                actual_in_time: inTime,
+                actual_out_time: outTime,
+                items: data.items.map(item => ({
+                    id: item.id,
+                    product_name: item.product_name,
+                    planned_qty: item.quantity, // Correct mapping
+                    actual_qty: item.actual_qty || item.quantity,
+                    actual_remark: item.actual_remark || ''
                 }))
             });
 
         } catch (err) {
             console.error(err);
-            setError(err.message);
-            // Allow retry
-            setScanResult(null);
+            setError('Booking not found. Please try again.');
+            setScanResult(null); // Reset to allow retry
         } finally {
             setLoading(false);
         }
@@ -102,37 +146,30 @@ export default function AdminScanPage() {
 
     const handleManualSubmit = (e) => {
         e.preventDefault();
-        if (manualCode) handleFetchBooking(manualCode);
+        if (manualCode.trim()) {
+            setScanResult(manualCode);
+            handleFetchBooking(manualCode);
+        }
     };
 
     const handleSave = async () => {
-        if (!bookingData) return;
         setLoading(true);
         try {
             const payload = {
                 actual_in_time: actuals.actual_in_time,
-                actual_out_time: actuals.actual_out_time || new Date().toISOString(), // Default to now if not set? Or leave null? 
-                // Usually out time is set when they leave. But for this flow, user asked "Save" at the end.
-                // Maybe "Enter Actual In" first?
-                // The prompt Step 14-16: "Scan -> Verify Time -> Save In Time -> Save Qty -> Save Out Time".
-                // Simplification for MVP: Save all at once or In then Out.
-                // Let's assume this form is filled "During/After" process.
-                // Or maybe "Check In" button?
-                // Let's stick to "Save Actuals" effectively completing the "Receive" process.
-
-                items: actuals.items.map(i => ({
-                    id: i.id,
-                    actual_qty: i.actual_qty,
-                    actual_remark: i.actual_remark
+                actual_out_time: actuals.actual_out_time || null,
+                items: actuals.items.map(item => ({
+                    id: item.id,
+                    actual_qty: item.actual_qty,
+                    actual_remark: item.actual_remark
                 })),
 
-                // recorded_by? Need user context. Assume Admin from session (handled by auth or passed?)
-                // API expects 'recorded_by'. We can get it from session if we useAuth/session.
-                // For now let's omit or rely on API to get user from session/context if implemented. 
-                // API `app/api/bookings/[id]/actual/route.js` takes `recorded_by` from body.
-                // We'll trust the API or default to NULL.
+                // New: Arrival Status (Time Irregularity)
+                arrival_status: arrivalStatus.status,
+                arrival_remark: arrivalStatus.remark,
 
-                exception_data: isExceptionOpen ? exceptionData : null
+                // Exception Data (Only if panel is open AND type is selected)
+                exception_data: (isExceptionOpen && exceptionData.incident_type) ? exceptionData : null
             };
 
             const res = await fetch(`/api/bookings/${bookingData.booking.id}/actual`, {
@@ -142,10 +179,7 @@ export default function AdminScanPage() {
             });
 
             if (res.ok) {
-                alert('Booking Processed Successfully');
-                // Reset
-                setBookingData(null);
-                setScanResult(null);
+                setIsSuccessModalOpen(true);
             } else {
                 const err = await res.json();
                 alert(`Error: ${err.error}`);
@@ -213,7 +247,6 @@ export default function AdminScanPage() {
     // Render Result View
     const { booking, analysis } = bookingData;
     const isGreen = analysis.color === 'green';
-    const statusColorClass = isGreen ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : analysis.color === 'red' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-amber-50 text-amber-700 border-amber-200';
     const StatusIcon = isGreen ? CheckCircle : AlertTriangle;
 
     return (
@@ -230,39 +263,55 @@ export default function AdminScanPage() {
                             {isGreen && <CheckCircle className="text-emerald-400" size={18} />}
                             <h2 className="text-xs opacity-90 uppercase tracking-widest font-bold text-white/80">Booking Verification</h2>
                         </div>
-                        <h1 className="text-4xl font-bold tracking-tight text-white">{booking.booking_ref}</h1>
+                        <h1 className="text-4xl font-bold tracking-tight text-white mb-2">{booking.booking_ref}</h1>
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${booking.status === 'arrived' ? 'bg-white text-fuji-blue' :
+                                booking.status === 'completed' ? 'bg-emerald-400 text-white' :
+                                    booking.status === 'booked' ? 'bg-amber-400 text-amber-900' :
+                                        'bg-slate-700 text-slate-300'
+                            }`}>
+                            Current Status: {booking.status}
+                        </span>
                     </div>
                     <button onClick={() => { setBookingData(null); setScanResult(null); }} className="bg-white/10 p-2 rounded-full hover:bg-white/20 backdrop-blur-md transition-all border border-white/10"><X size={24} /></button>
                 </div>
 
-                <div className="flex items-center gap-4 bg-white/10 p-4 rounded-xl backdrop-blur-md border border-white/10 relative z-10">
-                    <div className="p-3 bg-white/10 rounded-lg">
-                        <Clock size={24} className="text-white" />
+                <div className="grid grid-cols-2 gap-6 relative z-10">
+                    <div>
+                        <p className="text-white/60 text-xs uppercase font-bold tracking-wider mb-1">Supplier</p>
+                        <p className="font-semibold text-lg leading-tight">{booking.supplier_name}</p>
                     </div>
-                    <div className="flex-1">
-                        <p className="text-xs text-white/70 font-medium uppercase tracking-wide">Current Time</p>
-                        <p className="font-mono font-bold text-xl text-white tracking-wide">{analysis.currentTime}</p>
-                    </div>
-                    <div className={`px-4 py-2 rounded-lg text-sm font-bold bg-white text-fuji-blue shadow-lg uppercase tracking-wider`}>
-                        {analysis.status}
+                    <div className="text-right">
+                        <p className="text-white/60 text-xs uppercase font-bold tracking-wider mb-1">Dock</p>
+                        <p className="font-semibold text-lg">{booking.dock_name || 'Unassigned'}</p>
                     </div>
                 </div>
-                {analysis.message && (
-                    <div className="mt-4 p-3 bg-red-500/20 rounded-lg border border-red-500/30 text-white/90 text-sm font-medium flex items-start gap-2">
-                        <AlertTriangle size={16} className="mt-0.5" />
-                        {analysis.message}
-                    </div>
-                )}
             </div>
 
-            <main className="px-4 max-w-lg mx-auto space-y-6">
+            <main className="max-w-3xl mx-auto px-6 space-y-6 -mt-12 relative z-20">
+
+                {/* 0. Time Status (New Section) */}
+                {arrivalStatus.status !== 'On Time' && (
+                    <div className="bg-white p-6 rounded-xl shadow-[0_2px_4px_rgba(0,0,0,0.05)] border-l-4 border-amber-400">
+                        <h3 className="font-bold text-amber-600 mb-2 flex items-center gap-2">
+                            <Clock size={18} /> {arrivalStatus.status}
+                        </h3>
+                        <p className="text-xs text-slate-500 mb-3">{analysis.message}</p>
+                        <input
+                            type="text"
+                            className="w-full bg-slate-50 border border-slate-200 rounded p-3 text-sm focus:border-amber-400 focus:ring-1 focus:ring-amber-400 outline-none"
+                            placeholder="Reason for time discrepancy (Optional)"
+                            value={arrivalStatus.remark}
+                            onChange={(e) => setArrivalStatus({ ...arrivalStatus, remark: e.target.value })}
+                        />
+                    </div>
+                )}
 
                 {/* 1. Time Recording */}
-                <div className="bg-white p-6 rounded-xl shadow-[0_2px_4px_rgba(0,0,0,0.05)] border-t-2 border-fuji-blue">
-                    <h3 className="font-bold text-fuji-charcoal mb-4 flex items-center gap-2"><Clock size={18} className="text-fuji-blue" /> Actual Timestamps</h3>
+                <div className="bg-white p-6 rounded-xl shadow-[0_2px_4px_rgba(0,0,0,0.05)]">
+                    <h3 className="font-bold text-fuji-charcoal mb-4 flex items-center gap-2"><Clock size={18} className="text-fuji-blue" /> Actual Times</h3>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="text-xs font-bold text-fuji-grey mb-1 block uppercase tracking-wide">In Time</label>
+                            <label className="block text-xs font-bold text-slate-400 mb-1">In Time</label>
                             <input
                                 type="datetime-local"
                                 className="w-full bg-fuji-bg border border-slate-200 rounded p-2 text-sm font-mono focus:border-fuji-blue focus:ring-1 focus:ring-fuji-blue outline-none transition-all"
@@ -271,7 +320,7 @@ export default function AdminScanPage() {
                             />
                         </div>
                         <div>
-                            <label className="text-xs font-bold text-fuji-grey mb-1 block uppercase tracking-wide">Out Time</label>
+                            <label className="block text-xs font-bold text-slate-400 mb-1">Out Time</label>
                             <input
                                 type="datetime-local"
                                 className="w-full bg-fuji-bg border border-slate-200 rounded p-2 text-sm font-mono focus:border-fuji-blue focus:ring-1 focus:ring-fuji-blue outline-none transition-all"
@@ -330,28 +379,31 @@ export default function AdminScanPage() {
                     </div>
                 </div>
 
-                {/* 3. Exception Reporting */}
+                {/* 3. Exception Details (Manual Only) */}
                 <div className="bg-white p-6 rounded-xl shadow-[0_2px_4px_rgba(0,0,0,0.05)] border-t-2 border-fuji-red">
                     <div className="flex justify-between items-center mb-2 cursor-pointer group" onClick={() => setIsExceptionOpen(!isExceptionOpen)}>
-                        <h3 className="font-bold text-fuji-charcoal flex items-center gap-2 group-hover:text-fuji-red transition-colors"><AlertOctagon size={18} className={isExceptionOpen ? "text-fuji-red" : "text-slate-400"} /> Report Exception</h3>
+                        <h3 className="font-bold text-fuji-charcoal flex items-center gap-2 group-hover:text-fuji-red transition-colors"><AlertOctagon size={18} className={isExceptionOpen ? "text-fuji-red" : "text-slate-400"} /> Report Special Exception (Waiver)</h3>
                         <span className="text-2xl text-slate-400 group-hover:text-fuji-red transition-colors">{isExceptionOpen ? '-' : '+'}</span>
                     </div>
 
                     {isExceptionOpen && (
                         <div className="mt-4 space-y-3 animate-in fade-in slide-in-from-top-2">
+                            <div className="p-3 bg-red-50 text-red-700 text-xs rounded mb-3">
+                                Only use this for special cases (e.g. Damages, Lost Keycard) or Waivers. Time issues are recorded above.
+                            </div>
                             <select
                                 className="w-full p-3 border border-slate-300 rounded bg-fuji-bg focus:border-fuji-red focus:ring-1 focus:ring-fuji-red outline-none"
                                 value={exceptionData.incident_type}
                                 onChange={(e) => setExceptionData({ ...exceptionData, incident_type: e.target.value })}
                             >
-                                <option value="Late Arrival">Late Arrival</option>
-                                <option value="Wrong Documents">Wrong Documents</option>
-                                <option value="Damaged Goods">Damaged Goods</option>
-                                <option value="Safety Violation">Safety Violation</option>
-                                <option value="Other">Other</option>
+                                <option value="">Select Exception Type...</option>
+                                <option value="WRONG_DOC">Wrong Documents</option>
+                                <option value="DAMAGED">Damaged Goods</option>
+                                <option value="SAFETY_VIOLATION">Safety Violation</option>
+                                <option value="OTHER">Other / Waiver</option>
                             </select>
                             <textarea
-                                placeholder="Describe the incident..."
+                                placeholder="Describe details..."
                                 className="w-full p-3 border border-slate-300 rounded bg-fuji-bg h-24 resize-none focus:border-fuji-red focus:ring-1 focus:ring-fuji-red outline-none"
                                 value={exceptionData.incident_reason}
                                 onChange={(e) => setExceptionData({ ...exceptionData, incident_reason: e.target.value })}
@@ -365,12 +417,38 @@ export default function AdminScanPage() {
                     onClick={handleSave}
                     disabled={loading}
                     className={`w-full py-4 text-white font-bold rounded shadow-lg flex items-center justify-center gap-3 transition-all transform active:scale-[0.98] mb-8 uppercase tracking-wider
-                        ${loading ? 'bg-slate-400 cursor-not-allowed' : 'bg-fuji-blue hover:bg-blue-800'}`}
+                        ${loading ? 'bg-slate-400 cursor-not-allowed' :
+                            booking.status === 'arrived' ? 'bg-fuji-blue hover:bg-blue-800' : 'bg-emerald-500 hover:bg-emerald-600'}`}
                 >
-                    <Save size={20} /> {loading ? 'Saving...' : 'Complete & Save'}
+                    <Save size={20} />
+                    {loading ? 'Saving...' :
+                        booking.status === 'arrived' ? 'Complete & Exit' : 'Confirm Arrival'}
                 </button>
 
             </main>
+
+            {/* Success Modal */}
+            {isSuccessModalOpen && (
+                <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl p-8 max-w-sm w-full mx-4 text-center shadow-2xl scale-100 animate-in zoom-in-95 duration-200">
+                        <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                            <CheckCircle size={48} className="text-emerald-600" />
+                        </div>
+                        <h2 className="text-2xl font-bold text-fuji-charcoal mb-2">Success!</h2>
+                        <p className="text-slate-500 mb-8">Booking data has been saved successfully.</p>
+                        <button
+                            onClick={() => {
+                                setIsSuccessModalOpen(false);
+                                setBookingData(null);
+                                setScanResult(null);
+                            }}
+                            className="w-full py-3 bg-fuji-blue text-white font-bold rounded-xl shadow-lg hover:bg-blue-700 hover:shadow-xl transition-all"
+                        >
+                            Scan Next
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

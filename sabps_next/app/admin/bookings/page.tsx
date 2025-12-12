@@ -15,6 +15,7 @@ interface Booking {
     supplier_name?: string;
     truck_type: string;
     truck_license_plate: string;
+    driver_phone?: string;
     status: string;
     scheduled_date: string;
     is_locked: boolean;
@@ -41,6 +42,7 @@ export default function AdminBookingsPage() {
         return d.toISOString().split('T')[0];
     });
     const [statusFilter, setStatusFilter] = useState('all');
+    const [dockFilter, setDockFilter] = useState('all');
     const [searchTerm, setSearchTerm] = useState('');
 
     const [bookings, setBookings] = useState<Booking[]>([]);
@@ -61,7 +63,7 @@ export default function AdminBookingsPage() {
             fetchDocks();
             fetchBookings();
         }
-    }, [user, authLoading, startDate, endDate, statusFilter]); // Auto-refresh on filter change
+    }, [user, authLoading, startDate, endDate, statusFilter, dockFilter]); // Auto-refresh on filter change
 
     // Debounce Search
     useEffect(() => {
@@ -85,6 +87,7 @@ export default function AdminBookingsPage() {
                 startDate,
                 endDate,
                 status: statusFilter,
+                dock: dockFilter,
                 search: searchTerm
             });
             const res = await fetch(`/api/admin/bookings?${params}`);
@@ -102,7 +105,14 @@ export default function AdminBookingsPage() {
         if (!bookingToDelete) return;
         setSubmitting(true);
         try {
-            const res = await fetch(`/api/bookings/${bookingToDelete.id}`, { method: 'DELETE' });
+            const res = await fetch(`/api/bookings/${bookingToDelete.id}`, {
+                method: 'DELETE',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-User-Role': user?.role || 'admin'
+                },
+                body: JSON.stringify({ user_role: user?.role || 'admin' })
+            });
             if (res.ok) {
                 setBookings(prev => prev.filter(b => b.id !== bookingToDelete.id));
                 setIsDeleteConfirmOpen(false);
@@ -129,14 +139,19 @@ export default function AdminBookingsPage() {
                 scheduled_date: editingBooking.scheduled_date,
                 expected_arrival_time: editingBooking.expected_arrival_time,
                 truck_license_plate: editingBooking.truck_license_plate,
+                driver_phone: editingBooking.driver_phone,
                 truck_type: editingBooking.truck_type,
-                status: editingBooking.status
+                status: editingBooking.status,
+                user_role: user?.role || 'admin'
                 // items? Ignoring item updates for this quick edit view
             };
 
             const res = await fetch(`/api/bookings/${editingBooking.id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-User-Role': user?.role || 'admin'
+                },
                 body: JSON.stringify(payload)
             });
 
@@ -155,13 +170,40 @@ export default function AdminBookingsPage() {
         }
     };
 
-    const openEdit = (booking: Booking) => {
-        if (booking.is_locked) {
-            const confirmUnlock = window.confirm("⚠️ WARNING: This booking is LOCKED (Printed).\n\nEditing this record may cause discrepancies with the printed document.\n\nDo you want to proceed anyway?");
-            if (!confirmUnlock) return;
-        }
+    // State for detailed items
+    const [bookingDetails, setBookingDetails] = useState<any>(null);
+    const [detailsLoading, setDetailsLoading] = useState(false);
+
+    const openEdit = async (booking: Booking) => {
         setEditingBooking({ ...booking });
         setIsEditModalOpen(true);
+
+        // Fetch full details
+        setDetailsLoading(true);
+        try {
+            const res = await fetch(`/api/bookings/${booking.id}`);
+            if (res.ok) {
+                const data = await res.json();
+                setBookingDetails(data);
+
+                // Sync latest data to editing form (Status, Times, Phone, etc.)
+                setEditingBooking(prev => {
+                    if (!prev) return null;
+                    return {
+                        ...prev,
+                        driver_phone: data.driver_phone || prev.driver_phone,
+                        status: data.status, // Ensure status is up-to-date
+                        actual_in_time: data.actual_in_time,
+                        actual_out_time: data.actual_out_time,
+                        incident_type: data.incident_type
+                    };
+                });
+            }
+        } catch (err) {
+            console.error(err);
+        } finally {
+            setDetailsLoading(false);
+        }
     };
 
     // Refs for Date Pickers
@@ -252,7 +294,17 @@ export default function AdminBookingsPage() {
                         <option value="all">All Status</option>
                         <option value="booked">Booked</option>
                         <option value="arrived">Arrived</option>
+                        <option value="completed">Completed</option>
                         <option value="cancelled">Cancelled</option>
+                    </select>
+                </div>
+                <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">Dock</label>
+                    <select value={dockFilter} onChange={e => setDockFilter(e.target.value)} className="p-2 border rounded-lg text-sm min-w-[150px]">
+                        <option value="all">All Docks</option>
+                        {docks.map(d => (
+                            <option key={d.id} value={d.id}>{d.dock_name}</option>
+                        ))}
                     </select>
                 </div>
                 <div className="flex-1 min-w-[200px]">
@@ -304,13 +356,30 @@ export default function AdminBookingsPage() {
                                         <td className="p-4">
                                             <div className="text-slate-600 font-medium">{booking.dock_name}</div>
                                             <div className="text-xs text-slate-500">{booking.truck_type} - <span className="uppercase">{booking.truck_license_plate}</span></div>
+                                            {booking.driver_phone && <div className="text-xs text-slate-400 mt-1">📞 {booking.driver_phone}</div>}
                                         </td>
                                         <td className="p-4">
                                             {booking.actual_in_time ? (
                                                 <div className="text-xs">
-                                                    <div className="text-green-700 flex items-center gap-1">In: <span className="font-mono font-bold">{new Date(booking.actual_in_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span></div>
-                                                    {booking.actual_out_time && <div className="text-slate-500 flex items-center gap-1">Out: <span className="font-mono">{new Date(booking.actual_out_time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span></div>}
-                                                    {booking.incident_type && <span className="bg-red-100 text-red-600 px-1 rounded mt-1 inline-block font-bold">{booking.incident_type}</span>}
+                                                    <div className="text-green-700 flex flex-col gap-0.5">
+                                                        <span className="font-bold">In:</span>
+                                                        <span className="font-mono">{new Date(booking.actual_in_time).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                                                    </div>
+                                                    {booking.actual_out_time && (
+                                                        <div className="text-slate-500 flex flex-col gap-0.5 mt-1">
+                                                            <span className="font-bold">Out:</span>
+                                                            <span className="font-mono">{new Date(booking.actual_out_time).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                                                        </div>
+                                                    )}
+                                                    {booking.arrival_status && booking.arrival_status !== 'On Time' && (
+                                                        <div className={`mt-1 text-xs px-1 rounded inline-block font-bold ${booking.arrival_status.includes('Late') ? 'bg-amber-100 text-amber-700' :
+                                                                booking.arrival_status.includes('Wrong') ? 'bg-purple-100 text-purple-700' :
+                                                                    'bg-blue-100 text-blue-700'
+                                                            }`}>
+                                                            {booking.arrival_status}
+                                                        </div>
+                                                    )}
+                                                    {booking.incident_type && <span className="bg-red-100 text-red-600 px-1 rounded mt-1 ml-1 inline-block font-bold">{booking.incident_type}</span>}
                                                 </div>
                                             ) : (
                                                 <span className="text-slate-300 text-xs">-</span>
@@ -365,6 +434,18 @@ export default function AdminBookingsPage() {
                             <Edit size={20} className="text-fuji-red" /> Edit Booking
                         </h2>
 
+                        {editingBooking.is_locked && (
+                            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg flex gap-2 items-start text-amber-800 text-sm">
+                                <Lock size={16} className="mt-0.5 shrink-0" />
+                                <div>
+                                    <span className="font-bold">Warning: Locked Booking</span>
+                                    <p className="text-xs mt-1 text-amber-700">
+                                        This booking has been printed. Editing it may cause discrepancies with the physical document.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="space-y-4">
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
@@ -412,6 +493,18 @@ export default function AdminBookingsPage() {
                             </div>
 
                             <div>
+                                <label className="block text-xs font-bold text-slate-500 mb-1">Driver Phone</label>
+                                <input
+                                    type="tel"
+                                    value={editingBooking.driver_phone || ''}
+                                    onChange={e => setEditingBooking({ ...editingBooking, driver_phone: e.target.value })}
+                                    className="w-full p-2 border rounded-lg"
+                                    placeholder="08x-xxx-xxxx"
+                                    required
+                                />
+                            </div>
+
+                            <div>
                                 <label className="block text-xs font-bold text-slate-500 mb-1">Status</label>
                                 <select
                                     value={editingBooking.status}
@@ -420,9 +513,87 @@ export default function AdminBookingsPage() {
                                 >
                                     <option value="booked">Booked</option>
                                     <option value="arrived">Arrived</option>
+                                    <option value="completed">Completed</option>
                                     <option value="cancelled">Cancelled</option>
                                 </select>
                             </div>
+                        </div>
+
+                        {/* Actuals & Items Section */}
+                        <div className="mt-6 pt-4 border-t border-slate-100">
+                            <h3 className="text-sm font-bold text-slate-700 mb-3">Actuals, Items & Exceptions</h3>
+                            {detailsLoading ? (
+                                <div className="text-center py-4 text-xs text-slate-400">Loading details...</div>
+                            ) : bookingDetails ? (
+                                <div className="space-y-4">
+                                    {/* Timestamps */}
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                        <div className="p-2 bg-slate-50 rounded">
+                                            <span className="block text-slate-400">Actual In</span>
+                                            <span className="font-mono font-bold text-slate-700">
+                                                {bookingDetails.actual_in_time
+                                                    ? new Date(bookingDetails.actual_in_time).toLocaleString('en-GB')
+                                                    : '-'}
+                                            </span>
+                                        </div>
+                                        <div className="p-2 bg-slate-50 rounded">
+                                            <span className="block text-slate-400">Actual Out</span>
+                                            <span className="font-mono font-bold text-slate-700">
+                                                {bookingDetails.actual_out_time
+                                                    ? new Date(bookingDetails.actual_out_time).toLocaleString('en-GB')
+                                                    : '-'}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {/* Exception Details */}
+                                    {(bookingDetails.incident_type || bookingDetails.incident_reason) && (
+                                        <div className="p-3 bg-red-50 border border-red-100 rounded-lg text-xs">
+                                            <div className="font-bold text-red-700 mb-1">Exception: {bookingDetails.incident_type || 'Unspecified'}</div>
+                                            <div className="text-red-600">{bookingDetails.incident_reason || 'No reason provided'}</div>
+                                        </div>
+                                    )}
+
+                                    {/* Items Table */}
+                                    {bookingDetails.items && bookingDetails.items.length > 0 ? (
+                                        <div className="border rounded-lg overflow-hidden">
+                                            <table className="w-full text-xs text-left">
+                                                <thead className="bg-slate-50 text-slate-500">
+                                                    <tr>
+                                                        <th className="p-2">Part</th>
+                                                        <th className="p-2 text-right">Plan</th>
+                                                        <th className="p-2 text-right">Actual</th>
+                                                        <th className="p-2">Unit</th>
+                                                        <th className="p-2">Remark</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {bookingDetails.items.map((item: any) => (
+                                                        <tr key={item.id}>
+                                                            <td className="p-2">
+                                                                <div className="font-medium">{item.part_number}</div>
+                                                                <div className="text-slate-400 text-[10px]">{item.part_name}</div>
+                                                            </td>
+                                                            <td className="p-2 text-right">{item.planned_qty}</td>
+                                                            <td className="p-2 text-right font-bold text-blue-600">
+                                                                {item.actual_qty ?? '-'}
+                                                            </td>
+                                                            <td className="p-2">{item.unit}</td>
+                                                            <td className="p-2 text-slate-500 italic">
+                                                                {item.actual_remark || '-'}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    ) : (
+                                        <div className="text-xs text-slate-400 italic">No items found.</div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="text-xs text-red-400">Failed to load details.</div>
+                            )}
                         </div>
 
                         <div className="flex gap-3 mt-6 pt-4 border-t border-slate-100">

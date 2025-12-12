@@ -24,8 +24,18 @@ export async function GET(request) {
 
         if (booking_id) {
             values.push(booking_id);
+            // If fetching for a booking, we might want items that are ATTACHED_TO_BOOKING or DRAFT (if we want to combine logic, but typically ATTACHED)
+            // But if booking_id is passed, we probably just want items for that booking.
             query += ` AND booking_items.booking_id = $${values.length}`;
         }
+
+        // If filtering by booking_id, we should usually ignore the 'status' param unless explicitly checking for status IN that booking.
+        // But the previous code allows both.
+        // Let's ensure that if booking_id is provided, we fetch items regardless of status (or perhaps specifically ATTACHED_TO_BOOKING).
+        // Actually, existing code adds `AND status = ...` if status is passed.
+        // If the frontend passes `status=DRAFT` AND `booking_id=123`, it might find nothing because attached items are not DRAFT.
+        // We should handle this carefully.
+
 
         query += ' ORDER BY booking_items.created_at DESC';
 

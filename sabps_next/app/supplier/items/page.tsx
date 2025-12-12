@@ -192,7 +192,7 @@ export default function ItemManagement() {
                             onChange={(e) => setStatusFilter(e.target.value)}
                         >
                             <option value="DRAFT">Draft (Ready to Book)</option>
-                            <option value="ATTACHED">Attached (Booked)</option>
+                            <option value="ATTACHED_TO_BOOKING">Attached (Booked)</option>
                             <option value="RECEIVED">Received</option>
                             <option value="ALL">All History</option>
                         </select>
@@ -331,9 +331,9 @@ export default function ItemManagement() {
                                         <td className="p-5">
                                             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border
                                                     ${item.status === 'DRAFT' ? 'bg-amber-100 text-amber-800 border-amber-200' :
-                                                    item.status === 'ATTACHED' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                                                    item.status === 'ATTACHED_TO_BOOKING' ? 'bg-blue-100 text-blue-800 border-blue-200' :
                                                         'bg-green-100 text-green-800 border-green-200'}`}>
-                                                {item.status}
+                                                {item.status === 'ATTACHED_TO_BOOKING' ? 'ATTACHED' : item.status}
                                             </span>
                                         </td>
                                         <td className="p-5 text-slate-400 text-sm">

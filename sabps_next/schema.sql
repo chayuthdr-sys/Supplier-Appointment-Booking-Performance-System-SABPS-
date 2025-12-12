@@ -1,5 +1,5 @@
 -- ======================================================================================
--- PROJECT: SABPS (Updated Schema v2)
+-- PROJECT: SABPS (Synced with Live Database)
 -- ======================================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -34,44 +34,40 @@ CREATE TABLE bookings (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     booking_ref VARCHAR(20) UNIQUE NOT NULL, 
     supplier_id UUID REFERENCES suppliers(id) ON DELETE CASCADE,
+    dock_id INTEGER REFERENCES docks(id),
     
     scheduled_date DATE NOT NULL,
     expected_arrival_time TIME NOT NULL,
     expected_unload_duration INTERVAL NOT NULL,
-    expected_departure_time TIME GENERATED ALWAYS AS (expected_arrival_time + expected_unload_duration) STORED,
     
     truck_license_plate TEXT,
-    truck_type VARCHAR(50) CHECK (truck_type IN ('4W', '6W', '8W', '10W', '12W', '18W', '22W')),
+    driver_phone TEXT,
+    truck_type VARCHAR(50),
     is_urgent BOOLEAN DEFAULT FALSE,
     
-    status VARCHAR(20) DEFAULT 'booked' CHECK (status IN ('booked', 'checked_in', 'loading', 'completed', 'cancelled')),
+    status VARCHAR(20) DEFAULT 'booked',
     
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- [UPDATED TABLE]
 CREATE TABLE booking_items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     supplier_id UUID REFERENCES suppliers(id) ON DELETE CASCADE,
     booking_id UUID REFERENCES bookings(id) ON DELETE SET NULL,
     
-    po_number TEXT NOT NULL,
+    po_number TEXT,
+    product_name TEXT, 
     
-    -- [CHANGE 1] Renamed from sku
-    product_name TEXT NOT NULL, 
-    
-    -- [CHANGE 2] New Columns added
+    quantity INTEGER,
     unit VARCHAR(50),           
     pallet_qty INTEGER,         
-    remark TEXT,                
+    remark TEXT,
     
-    planned_qty INTEGER NOT NULL,
     actual_qty INTEGER,
-    rejected_qty INTEGER DEFAULT 0,
-    reject_reason TEXT,
+    actual_remark TEXT,
     
-    status VARCHAR(30) DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'ATTACHED_TO_BOOKING', 'RECEIVED')),
+    status VARCHAR(30) DEFAULT 'DRAFT',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -88,7 +84,7 @@ CREATE TABLE exceptions (
     booking_id UUID REFERENCES bookings(id) ON DELETE CASCADE,
     incident_type VARCHAR(50),
     incident_reason TEXT, 
-    status VARCHAR(20) DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'WAIVED', 'PENALIZED')),
+    status VARCHAR(20) DEFAULT 'PENDING',
     admin_comment TEXT,
     reviewed_by UUID REFERENCES users(id),
     reviewed_at TIMESTAMP WITH TIME ZONE,

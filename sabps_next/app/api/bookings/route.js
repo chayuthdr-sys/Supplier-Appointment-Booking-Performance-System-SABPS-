@@ -13,21 +13,36 @@ export async function GET(request) {
     try {
         const query = `
             SELECT 
-                id, 
-                booking_ref, 
-                dock_id, 
-                expected_arrival_time, 
-                expected_unload_duration, 
-                supplier_id, 
-                truck_type,
-                status,
-                scheduled_date,
-                truck_license_plate,
-                is_urgent
-            FROM bookings 
-            WHERE scheduled_date = $1 
-            AND status != 'cancelled'
-            ORDER BY expected_arrival_time ASC
+                b.id, 
+                b.booking_ref, 
+                b.dock_id, 
+                b.expected_arrival_time, 
+                b.expected_unload_duration, 
+                b.supplier_id, 
+                s.name as supplier_name,
+                b.truck_type,
+                b.status,
+                b.scheduled_date,
+                b.truck_license_plate,
+                b.driver_phone,
+                b.is_urgent,
+                b.is_locked,
+                COALESCE(
+                    json_agg(
+                        json_build_object(
+                            'id', bi.id,
+                            'product_name', bi.product_name
+                        )
+                    ) FILTER (WHERE bi.id IS NOT NULL), 
+                    '[]'
+                ) as items
+            FROM bookings b
+            LEFT JOIN booking_items bi ON b.id = bi.booking_id
+            LEFT JOIN suppliers s ON b.supplier_id = s.id
+            WHERE b.scheduled_date = $1 
+            AND b.status != 'cancelled'
+            GROUP BY b.id, s.name
+            ORDER BY b.expected_arrival_time ASC
         `;
         const result = await client.query(query, [date]);
         return NextResponse.json(result.rows);

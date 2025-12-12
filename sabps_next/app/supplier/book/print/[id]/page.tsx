@@ -111,6 +111,11 @@ export default function PrintBookingPage() {
                     </div>
 
                     <div>
+                        <p className="text-xs text-slate-500 uppercase font-bold mb-1">Warehouse / Dock</p>
+                        <p className="text-lg font-medium text-slate-800">{booking.dock_name || '-'}</p>
+                    </div>
+
+                    <div>
                         <p className="text-xs text-slate-500 uppercase font-bold mb-1">Supplier</p>
                         <p className="text-lg font-medium text-slate-800">{booking.supplier_name}</p>
                     </div>
@@ -122,7 +127,7 @@ export default function PrintBookingPage() {
 
                 {/* Items Table */}
                 <div className="mb-12">
-                    <h3 className="text-sm font-bold text-slate-900 uppercase border-b border-slate-300 pb-2 mb-4">Manifest / Items</h3>
+                    <h3 className="text-sm font-bold text-slate-900 uppercase border-b border-slate-300 pb-2 mb-4">ITEM</h3>
                     <table className="w-full text-sm">
                         <thead className="text-slate-500 border-b border-slate-200">
                             <tr>
@@ -153,10 +158,10 @@ export default function PrintBookingPage() {
 
                 {/* Terms / Footer */}
                 <div className="mt-auto pt-8 border-t border-slate-200 text-xs text-slate-400 flex flex-col gap-1">
-                    <p className="font-semibold text-slate-500">TERMS & INSTRUCTIONS:</p>
-                    <p>1. Please present this document at the security gate upon arrival.</p>
-                    <p>2. Arrivals more than 30 minutes before or after scheduled time may be rejected.</p>
-                    <p>3. Ensure safety gear (PPE) is worn at all times within the facility.</p>
+                    <p className="font-semibold text-slate-500">TERMS & INSTRUCTIONS (ข้อกำหนดและคำแนะนำ):</p>
+                    <p>1. โปรดแสดงเอกสารนี้ที่ป้อมยามรักษาความปลอดภัยเมื่อมาถึง .</p>
+                    <p>2. หากมาถึงก่อนเกิน 30 นาทีหรือหลังเวลานัดหมาย อาจถูกปฏิเสธการเข้าพื้นที่ .</p>
+                    <p>3. ต้องสวมใส่อุปกรณ์ป้องกันภัยส่วนบุคคล (PPE) ตลอดเวลาที่อยู่ในพื้นที่ .</p>
 
                     <div className="mt-6 flex justify-between items-end">
                         <p>Generated: {new Date().toLocaleString('en-GB')}</p>

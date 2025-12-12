@@ -43,9 +43,9 @@ export function AuthProvider({ children }) {
 
                 // Redirect based on role
                 if (data.user.role === 'admin') {
-                    router.push('/admin/users');
+                    router.push('/admin/dashboard');
                 } else if (data.user.role === 'supplier') {
-                    router.push('/supplier/items');
+                    router.push('/supplier/dashboard');
                 } else {
                     router.push('/');
                 }

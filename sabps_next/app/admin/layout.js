@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { ScanLine, CalendarClock, FolderKanban, Building2, Package, Users, LogOut } from 'lucide-react';
+import { ScanLine, CalendarClock, FolderKanban, Building2, Package, Users, LogOut, LayoutDashboard } from 'lucide-react';
 
 export default function AdminLayout({ children }) {
     const { user, logout, loading } = useAuth();
@@ -28,6 +28,12 @@ export default function AdminLayout({ children }) {
                     <p className="text-xs text-white/40 mt-4 uppercase tracking-wider font-semibold opacity-70">User: {user.username}</p>
                 </div>
                 <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+                    {/* 0. Dashboard (New) */}
+                    <Link href="/admin/dashboard" className="flex items-center gap-3 py-3 px-4 rounded-lg bg-white/5 hover:bg-white/10 text-white shadow-sm border border-white/5 transition-all font-bold mb-4 group">
+                        <LayoutDashboard size={20} className="text-emerald-400 group-hover:scale-110 transition-transform" />
+                        <span>DASHBOARD</span>
+                    </Link>
+
                     {/* 1. SCAN (Most Frequent) */}
                     <Link href="/admin/scan" className="flex items-center gap-3 py-3 px-4 rounded-lg bg-fuji-red/90 hover:bg-fuji-red text-white shadow-md transition-all font-medium mb-4 group">
                         <ScanLine size={20} className="group-hover:scale-110 transition-transform" />
@@ -70,9 +76,10 @@ export default function AdminLayout({ children }) {
                 <div className="p-4 border-t border-white/10">
                     <button
                         onClick={logout}
-                        className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded hover:bg-red-900/30 text-red-200 mt-2 transition-colors text-sm font-semibold"
+                        className="w-full flex items-center justify-start gap-3 py-3 px-4 rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition-all font-medium group"
                     >
-                        <LogOut size={16} /> Logout
+                        <LogOut size={20} className="group-hover:translate-x-1 transition-transform" />
+                        <span>Logout</span>
                     </button>
                 </div>
             </aside>

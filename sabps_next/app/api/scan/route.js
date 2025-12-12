@@ -15,9 +15,18 @@ export async function POST(request) {
         // Fetch Booking with Supplier Name
         // Fetch Booking with Supplier Name by ID or Ref
         const query = `
-            SELECT b.*, s.name as supplier_name 
+            SELECT 
+                b.*, 
+                s.name as supplier_name, 
+                d.dock_name,
+                be.actual_in_time, 
+                be.actual_out_time,
+                be.arrival_status,
+                be.arrival_remark
             FROM bookings b
             JOIN suppliers s ON b.supplier_id = s.id
+            LEFT JOIN docks d ON b.dock_id = d.id
+            LEFT JOIN booking_events be ON b.id = be.booking_id
             WHERE b.booking_ref = $1 OR b.id::text = $1
         `;
 

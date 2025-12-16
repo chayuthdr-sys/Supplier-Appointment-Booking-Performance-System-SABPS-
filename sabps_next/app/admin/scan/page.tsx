@@ -53,30 +53,58 @@ export default function AdminScanPage() {
     }, [bookingData]);
 
     // Scanner logic
+    const scannerRef = useRef(null);
+
     useEffect(() => {
-        // Only initialize scanner if we are NOT viewing result yet
-        if (!bookingData && !scanResult) {
-            const scanner = new Html5QrcodeScanner(
-                "reader",
-                { fps: 10, qrbox: { width: 250, height: 250 } },
-                /* verbose= */ false
-            );
+        // Only initialize scanner if we are NOT viewing result yet and scanner is not already active
+        if (!bookingData && !scanResult && !scannerRef.current) {
 
-            scanner.render(onScanSuccess, onScanFailure);
+            // Short timeout to ensure DOM is ready
+            const timer = setTimeout(() => {
+                // Check again
+                if (scannerRef.current) return;
 
-            function onScanSuccess(decodedText, decodedResult) {
-                console.log(`Code matched = ${decodedText}`, decodedResult);
-                setScanResult(decodedText);
-                scanner.clear();
-                handleFetchBooking(decodedText);
-            }
+                const scanner = new Html5QrcodeScanner(
+                    "reader",
+                    {
+                        fps: 10,
+                        qrbox: { width: 250, height: 250 },
+                        aspectRatio: 1.0,
+                        showTorchButtonIfSupported: true,
+                        rememberLastUsedCamera: true
+                    },
+                    /* verbose= */ false
+                );
 
-            function onScanFailure(error) {
-                // handle scan failure, usually better to ignore and keep scanning.
-            }
+                scannerRef.current = scanner;
+
+                scanner.render(onScanSuccess, (err) => {
+                    // Ignore failures while scanning
+                    // console.warn(err);
+                });
+
+                function onScanSuccess(decodedText, decodedResult) {
+                    console.log(`Code matched = ${decodedText}`, decodedResult);
+                    setScanResult(decodedText);
+
+                    // Cleanup properly
+                    scanner.clear().then(() => {
+                        scannerRef.current = null;
+                        handleFetchBooking(decodedText);
+                    }).catch(err => {
+                        console.error("Failed to clear scanner", err);
+                        // Force proceed anyway
+                        handleFetchBooking(decodedText);
+                    });
+                }
+            }, 100);
 
             return () => {
-                scanner.clear().catch(err => console.error("Failed to clear scanner", err));
+                clearTimeout(timer);
+                if (scannerRef.current) {
+                    scannerRef.current.clear().catch(err => console.error("Cheanup error", err));
+                    scannerRef.current = null;
+                }
             };
         }
     }, [bookingData, scanResult]);
@@ -209,9 +237,10 @@ export default function AdminScanPage() {
                     </button>
                 </header>
 
-                <div className="w-full max-w-sm bg-black rounded-3xl overflow-hidden shadow-2xl border-8 border-white relative ring-4 ring-slate-100">
-                    <div id="reader" className="w-full h-full"></div>
-                    {!scanResult && <p className="text-center py-4 text-slate-400 absolute bottom-0 w-full bg-black/50 backdrop-blur">Position QR Code in frame</p>}
+                {/* Updated Container: Black bg with White text for visibility */}
+                <div className="w-full max-w-md bg-black rounded-3xl shadow-2xl border-4 border-white relative ring-4 ring-slate-100 p-2 text-white [&_a]:text-white [&_a]:underline [&_span]:text-white [&_div]:text-white">
+                    <div id="reader" className="w-full"></div>
+                    {/* Html5QrcodeScanner renders its own UI. We use Tailwind arbitrary groups to force text color. */}
                 </div>
 
                 <div className="w-full max-w-sm mt-8 px-4">
@@ -265,9 +294,9 @@ export default function AdminScanPage() {
                         </div>
                         <h1 className="text-4xl font-bold tracking-tight text-white mb-2">{booking.booking_ref}</h1>
                         <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${booking.status === 'arrived' ? 'bg-white text-fuji-blue' :
-                                booking.status === 'completed' ? 'bg-emerald-400 text-white' :
-                                    booking.status === 'booked' ? 'bg-amber-400 text-amber-900' :
-                                        'bg-slate-700 text-slate-300'
+                            booking.status === 'completed' ? 'bg-emerald-400 text-white' :
+                                booking.status === 'booked' ? 'bg-amber-400 text-amber-900' :
+                                    'bg-slate-700 text-slate-300'
                             }`}>
                             Current Status: {booking.status}
                         </span>
